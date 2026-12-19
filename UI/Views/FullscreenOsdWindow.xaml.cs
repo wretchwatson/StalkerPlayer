@@ -292,6 +292,8 @@ public partial class FullscreenOsdWindow : Window
                 var value = slider.Minimum + fraction * (slider.Maximum - slider.Minimum);
                 slider.Value = value;
                 _mpv.SeekTo(value);
+                _isDraggingSeek = false;
+                ShowOsd();
                 e.Handled = true;
             }
         }

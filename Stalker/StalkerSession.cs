@@ -7,7 +7,7 @@ namespace StalkerPlayer.Stalker;
 /// (HTTP 200 + auth-failure metni dahil) bir kez re-handshake yapıp isteği tekrarlar.
 /// UI ve test harness bunun üzerinden konuşur.
 /// </summary>
-public sealed class StalkerSession
+public sealed class StalkerSession : IDisposable
 {
     private readonly StalkerClient _client;
     private readonly SemaphoreSlim _authGate = new(1, 1);
@@ -38,6 +38,7 @@ public sealed class StalkerSession
     private async Task<T> WithAuthRetryAsync<T>(Func<Task<T>> action, CancellationToken ct)
     {
         await EnsureAuthenticatedAsync(ct);
+        var usedToken = _client.Token;
         try
         {
             return await action();
@@ -48,7 +49,8 @@ public sealed class StalkerSession
             await _authGate.WaitAsync(ct);
             try
             {
-                await _client.AuthenticateAsync(ct);
+                if (_client.Token is null || _client.Token == usedToken)
+                    await _client.AuthenticateAsync(ct);
             }
             finally
             {
@@ -85,4 +87,6 @@ public sealed class StalkerSession
     public Task<IReadOnlyList<(string Time, string Name)>> GetShortEpgAsync(
         string channelId, CancellationToken ct = default) =>
         WithAuthRetryAsync(() => _client.GetShortEpgAsync(channelId, ct), ct);
+
+    public void Dispose() => _authGate.Dispose();
 }

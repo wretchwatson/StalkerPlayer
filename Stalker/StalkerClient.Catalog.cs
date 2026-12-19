@@ -48,11 +48,12 @@ public sealed partial class StalkerClient
 
         var js = await SendAsync(p, ct);
         var data = ExtractArray(js);
-        var total = GetInt(js, "total_items") ?? data.Count;
+        var totalOpt = GetInt(js, "total_items");
+        var total = totalOpt ?? data.Count;
 
         var items = data.Select(el => MapItem(type, el)).ToList();
         Log($"{type} sayfa {page}: {items.Count}/{total} öğe");
-        return new CatalogPage(items, total, page);
+        return new CatalogPage(items, total, page, totalOpt.HasValue);
     }
 
     /// <summary>Tüm sayfaları dolaşır (büyük kataloglarda tavan korumasıyla).</summary>
@@ -64,7 +65,7 @@ public sealed partial class StalkerClient
         {
             var result = await GetOrderedListPageAsync(type, categoryId, page, ct);
             all.AddRange(result.Items);
-            if (result.Items.Count == 0 || all.Count >= result.TotalItems)
+            if (result.Items.Count == 0 || (result.HasKnownTotal && all.Count >= result.TotalItems))
                 break;
         }
         return all;
@@ -131,7 +132,7 @@ public sealed partial class StalkerClient
             }
             return result;
         }
-        catch (Exception ex) when (ex is not StalkerAuthException)
+        catch (Exception ex) when (ex is not StalkerAuthException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             Log("get_short_epg hata (yoksayıldı): " + ex.Message);
             return [];

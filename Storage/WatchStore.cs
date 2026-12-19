@@ -100,20 +100,32 @@ public sealed class WatchStore
     /// <summary>Favoriyi ekler/çıkarır; yeni durumu döner (true = favoride).</summary>
     public bool ToggleFavorite(string portalKey, StalkerContentType type, CatalogItem item)
     {
-        if (IsFavorite(portalKey, type, item.Id))
+        using var connection = Open();
+        using var tx = connection.BeginTransaction();
+
+        using var check = connection.CreateCommand();
+        check.Transaction = tx;
+        check.CommandText = "SELECT COUNT(1) FROM favorites WHERE portal_key=$k AND content_type=$t AND item_id=$id";
+        check.Parameters.AddWithValue("$k", portalKey);
+        check.Parameters.AddWithValue("$t", type.ToProtocol());
+        check.Parameters.AddWithValue("$id", item.Id);
+        var exists = Convert.ToInt64(check.ExecuteScalar()) > 0;
+
+        if (exists)
         {
-            using var connection = Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "DELETE FROM favorites WHERE portal_key=$k AND content_type=$t AND item_id=$id";
-            command.Parameters.AddWithValue("$k", portalKey);
-            command.Parameters.AddWithValue("$t", type.ToProtocol());
-            command.Parameters.AddWithValue("$id", item.Id);
-            command.ExecuteNonQuery();
+            using var del = connection.CreateCommand();
+            del.Transaction = tx;
+            del.CommandText = "DELETE FROM favorites WHERE portal_key=$k AND content_type=$t AND item_id=$id";
+            del.Parameters.AddWithValue("$k", portalKey);
+            del.Parameters.AddWithValue("$t", type.ToProtocol());
+            del.Parameters.AddWithValue("$id", item.Id);
+            del.ExecuteNonQuery();
+            tx.Commit();
             return false;
         }
 
-        using var connection2 = Open();
-        using var insert = connection2.CreateCommand();
+        using var insert = connection.CreateCommand();
+        insert.Transaction = tx;
         insert.CommandText = """
             INSERT INTO favorites (portal_key, content_type, item_id, name, cmd, image_url, year, rating, created_at)
             VALUES ($k, $t, $id, $name, $cmd, $img, $year, $rating, $now)
@@ -128,6 +140,7 @@ public sealed class WatchStore
         insert.Parameters.AddWithValue("$rating", item.Rating);
         insert.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
         insert.ExecuteNonQuery();
+        tx.Commit();
         return true;
     }
 
@@ -205,7 +218,9 @@ public sealed class WatchStore
     public void UpsertCatalogItems(string portalKey, StalkerContentType type, IEnumerable<CatalogItem> items)
     {
         using var connection = Open();
+        using var tx = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = tx;
         command.CommandText = """
             INSERT INTO catalog_cache (portal_key, content_type, item_id, name, cmd, image_url, year, rating, number, category_id, updated_at)
             VALUES ($k, $t, $id, $name, $cmd, $img, $year, $rating, $num, $cat, $now)
@@ -239,6 +254,7 @@ public sealed class WatchStore
             catParam.Value = item.CategoryId;
             command.ExecuteNonQuery();
         }
+        tx.Commit();
     }
 
     private static StalkerContentType ParseType(string protocol) => protocol switch

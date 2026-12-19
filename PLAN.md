@@ -87,7 +87,7 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
   handshake (`js` sarmalı açma, dizi/object), get_profile (status 1/2 → do_auth), kategoriler,
   sayfalı get_ordered_list, create_link, get_short_epg
 - `Stalker/StalkerSession.cs` — auth yaşam döngüsü + "Invalid token" (HTTP 200 metin) durumunda re-auth retry
-- `ProtocolTest/` — sahte portal (FakePortal) fixture testleri: **41/41 PASS**
+- `ProtocolTest/` — sahte portal (FakePortal) fixture testleri: **44/44 PASS**
   (MAC, prehash, js unwrap, sayfalama, göreli cmd çözümü, auth retry, do_auth, playback header'ları)
 - **Canlı doğrulama ✅ (18 Ara 2026):** Kullanıcının kendi portalıyla
   `.\.dotnet\dotnet.exe run --project ProtocolTest -- "<portalUrl>" "<MAC>"` koşuldu:
@@ -102,7 +102,7 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
 - `Storage/PortalConfigStore.cs` — portal ayarları DPAPI (CurrentUser) ile şifreli saklanır
   (`%AppData%\StalkerPlayer\portal.dat`); açılışta otomatik yüklenir
 - Oynatma: `create_link` → `MpvController.SetStreamHeaders` (MAG UA + cookie + referer) → mpv
-- Doğrulama: build 0 hata/uyarı, fixture 41/41, `--autoplay` spike regresyonu yeni arayüzde de oynuyor
+- Doğrulama: build 0 hata/uyarı, fixture 44/44, `--autoplay` spike regresyonu yeni arayüzde de oynuyor
 - **Canlı doğrulama ✅ (18 Ara 2026):** Kullanıcı uygulamadan bağlanıp kategorileri yükledi
   ve kanala çift tıklayarak canlı yayını izledi (ekran görüntüsüyle doğrulandı).
 
@@ -113,7 +113,7 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
 - Film listesinde poster kolonu + Yıl/Puan kolonları ve seçili öğenin detay satırı
   (yıl • puan • süre + açıklama); canlıda aynı kolonda kanal logosu görünür
 - Oynatma: `type=vod` create_link + aynı playback header'ları
-- Doğrulama: build 0 hata/uyarı, fixture 41/41, GUI açılışı ve sekme geçişleri doğrulandı
+- Doğrulama: build 0 hata/uyarı, fixture 44/44, GUI açılışı ve sekme geçişleri doğrulandı
 - **Canlı doğrulama ✅ (18 Ara 2026):** Kullanıcı film kategorilerinden film oynattı.
   Gelen geri bildirimle düzeltildi: gerçek poster alanı `screenshot_uri` (kökten çözülür)
   ve panellerin gönderdiği "N/A" yer tutucuları boş sayılıyor.
@@ -129,7 +129,7 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
   iki noktalı id'leri dener. Bölüm oynatma: `create_link(type=vod, series=<bölüm>)`
 - `Core/SeriesModels.cs` — SeriesSeason / SeriesEpisode modelleri
 - Yıl alanı tam tarih gönderirse sadece yıl gösteriliyor (kullanıcı geri bildirimi)
-- Doğrulama: build 0 hata/uyarı, fixture **41/41 PASS** (iki dizi varyantı + bölüm linki)
+- Doğrulama: build 0 hata/uyarı, fixture **44/44 PASS** (iki dizi varyantı + bölüm linki)
 - **Canlı doğrulama ✅ (18 Ara 2026):** Kullanıcı dizilerde sezon/bölüm panelinden
   bölüm oynattı (ekran görüntüsüyle doğrulandı). Kaldığın yerden devam Aşama 5'te.
 
@@ -147,7 +147,7 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
 - Kapsam notu: Tam katalog (39bin+ film) senkronu portal istek yükü yüzünden yapılmadı;
   bunun yerine görüntülenen öğeler cache'leniyor. Poster **grid** görünümü ve
   parental lock ileride istenirse eklenebilir.
-- Doğrulama: build 0 hata/uyarı (SQLitePCLRaw güvenlik güncellemesi dahil), fixture 41/41
+- Doğrulama: build 0 hata/uyarı (SQLitePCLRaw güvenlik güncellemesi dahil), fixture 44/44
   (WatchStore favori/resume + EPG testleri dahil), GUI açılışı doğrulandı.
 - **Kalan:** kullanıcının canlı testi (favori ekle/çıkar, filmde yarıda kesip kaldığın yer).
 

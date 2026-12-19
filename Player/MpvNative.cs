@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace StalkerPlayer.Player;
@@ -53,30 +54,39 @@ internal static partial class MpvNative
     }
 
     [LibraryImport(Dll, EntryPoint = "mpv_create")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial IntPtr Create();
 
     [LibraryImport(Dll, EntryPoint = "mpv_initialize")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Initialize(IntPtr handle);
 
     [LibraryImport(Dll, EntryPoint = "mpv_terminate_destroy")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void TerminateDestroy(IntPtr handle);
 
     [LibraryImport(Dll, EntryPoint = "mpv_set_option_string", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int SetOptionString(IntPtr handle, string name, string value);
 
     [LibraryImport(Dll, EntryPoint = "mpv_set_property_string", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int SetPropertyString(IntPtr handle, string name, string value);
 
     [LibraryImport(Dll, EntryPoint = "mpv_get_property_string", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial IntPtr GetPropertyString(IntPtr handle, string name);
 
     [LibraryImport(Dll, EntryPoint = "mpv_observe_property", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int ObserveProperty(IntPtr handle, ulong replyUserData, string name, int format);
 
     [LibraryImport(Dll, EntryPoint = "mpv_wait_event")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial IntPtr WaitEvent(IntPtr handle, double timeoutSeconds);
 
     [LibraryImport(Dll, EntryPoint = "mpv_wakeup")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void WakeUp(IntPtr handle);
 
     [DllImport(Dll, EntryPoint = "mpv_command_async", CallingConvention = CallingConvention.Cdecl)]

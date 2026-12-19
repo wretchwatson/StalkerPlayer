@@ -1,9 +1,13 @@
+using System.Collections;
+using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using StalkerPlayer.Core;
 using StalkerPlayer.Stalker;
 using StalkerPlayer.Storage;
+using StalkerPlayer.UI.Converters;
 
 namespace StalkerPlayer.ProtocolTest;
 
@@ -263,6 +267,28 @@ internal static class Program
             var health = await PortalHealthChecker.CheckAsync(config, offlineHttp);
             Check(health == PortalHealth.Offline, "sağlık yoklaması: hata = Offline");
         }
+
+        // HasKnownTotal: panel total_items göndermezse bilinmiyor işaretlenmeli,
+        // GetAllItems boş sayfada durmalı (sonsuz döngü yok).
+        var portal5 = new FakePortal { OmitTotalItems = true };
+        using (var http5 = new HttpClient(portal5))
+        {
+            var client5 = new StalkerClient(http5, config);
+            var unknownPage = await client5.GetOrderedListPageAsync(StalkerContentType.Vod, "11", 1);
+            Check(!unknownPage.HasKnownTotal && unknownPage.TotalItems == 2,
+                "total_items yoksa HasKnownTotal=false");
+            var allUnknown = await client5.GetAllItemsAsync(StalkerContentType.Vod, "11");
+            Check(allUnknown.Count == 2, "bilinmeyen toplamda GetAllItems boş sayfada durur");
+        }
+
+        // Görsel önbelleği LRU sınırına (500) saygı duyar
+        var converter = new ImageUrlConverter();
+        for (var i = 0; i < 505; i++)
+            converter.Convert($"http://cdn.example.test/posters/{i}.jpg", typeof(object), null, CultureInfo.InvariantCulture);
+        var cache = (IDictionary)typeof(ImageUrlConverter)
+            .GetField("Cache", BindingFlags.Static | BindingFlags.NonPublic)!
+            .GetValue(null)!;
+        Check(cache.Count == 500, $"görsel önbelleği LRU sınırı 500 (şu an {cache.Count})");
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler

@@ -37,9 +37,16 @@ public static class ThemeService
     public static void Initialize(Window mainWindow)
     {
         _window = mainWindow;
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         mainWindow.SourceInitialized += (_, _) => ApplyTitleBar();
         ApplyCurrent();
+    }
+
+    public static void Shutdown()
+    {
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        _window = null;
     }
 
     public static void SetMode(AppThemeMode mode)

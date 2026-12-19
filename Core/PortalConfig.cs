@@ -70,6 +70,7 @@ public sealed class PortalConfig
 
     public static string NormalizeMac(string mac)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(mac);
         var hex = new string(mac.Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
         if (hex.Length != 12)
             throw new ArgumentException($"Geçersiz MAC adresi (12 hex haneli olmalı): '{mac}'", nameof(mac));
@@ -113,7 +114,8 @@ public sealed class PortalConfig
             if (origNormalized.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                 origNormalized.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 return origNormalized + normalizedCmd;
-            return Origin + BasePath + origNormalized + normalizedCmd;
+            var sep = origNormalized.Length == 0 || origNormalized.StartsWith('/') ? string.Empty : "/";
+            return Origin + BasePath + sep + origNormalized + normalizedCmd;
         }
 
         return normalizedCmd;

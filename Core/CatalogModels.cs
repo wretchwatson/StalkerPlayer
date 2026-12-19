@@ -51,4 +51,4 @@ public sealed record CatalogItem
     public string Number { get; init; } = string.Empty;
 }
 
-public sealed record CatalogPage(IReadOnlyList<CatalogItem> Items, int TotalItems, int Page);
+public sealed record CatalogPage(IReadOnlyList<CatalogItem> Items, int TotalItems, int Page, bool HasKnownTotal = true);

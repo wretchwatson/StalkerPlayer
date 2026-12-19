@@ -57,6 +57,12 @@ public sealed class MpvHost : HwndHost
 
     protected override void DestroyWindowCore(HandleRef handle)
     {
+        if (_clickTimer is not null)
+        {
+            _clickTimer.Stop();
+            _clickTimer.Tick -= OnClickTimerTick;
+            _clickTimer = null;
+        }
         if (handle.Handle != IntPtr.Zero)
         {
             lock (Instances)
@@ -166,7 +172,7 @@ public sealed class MpvHost : HwndHost
     [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern ushort RegisterClassEx(ref WndClassEx lpwcx);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr DefWindowProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [DllImport("user32.dll")]

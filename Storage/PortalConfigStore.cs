@@ -87,8 +87,12 @@ public static class PortalConfigStore
         var json = JsonSerializer.SerializeToUtf8Bytes(snapshot);
         var encrypted = ProtectedData.Protect(json, null, DataProtectionScope.CurrentUser);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllBytes(path, encrypted);
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        var tmpPath = path + ".tmp";
+        File.WriteAllBytes(tmpPath, encrypted);
+        File.Move(tmpPath, path, overwrite: true);
     }
 
     public static PortalStoreSnapshot LoadAll(string? filePath = null)

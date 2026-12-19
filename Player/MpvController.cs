@@ -10,11 +10,13 @@ namespace StalkerPlayer.Player;
 /// </summary>
 public sealed class MpvController : IDisposable
 {
+    private readonly object _lifecycleLock = new();
     private IntPtr _handle;
     private Thread? _eventThread;
     private volatile bool _running;
-    private bool _paused;
-    private bool _hasFile;
+    private volatile bool _disposed;
+    private volatile bool _paused;
+    private volatile bool _hasFile;
 
     /// <summary>UI thread'inden (Dispatcher) çağrılır; durum metni ve hata raporu için.</summary>
     public event Action<string>? StatusChanged;
@@ -32,65 +34,70 @@ public sealed class MpvController : IDisposable
     private readonly object _seekLock = new();
     private double? _pendingSeek;
     private double _volume = 100;
-    private bool _muted;
+    private volatile bool _muted;
 
-    public bool IsInitialized => _handle != IntPtr.Zero;
+    public bool IsInitialized => !_disposed && _handle != IntPtr.Zero;
 
     public void Initialize(IntPtr hwnd, string? userAgent = null, IReadOnlyList<string>? httpHeaderFields = null)
     {
-        if (IsInitialized)
-            return;
-
-        _handle = MpvNative.Create();
-        if (_handle == IntPtr.Zero)
-            throw new InvalidOperationException("mpv_create null döndü. libmpv-2.dll bulunamadı mı?");
-
-        SetOption("wid", hwnd.ToInt64().ToString(CultureInfo.InvariantCulture)); // initialize'dan ÖNCE
-        SetOption("hwdec", "auto-safe");
-        SetOption("keep-open", "yes");
-        SetOption("input-default-bindings", "no");
-        SetOption("terminal", "no");
-
-        if (!string.IsNullOrWhiteSpace(userAgent))
-            SetOption("user-agent", userAgent);
-        if (httpHeaderFields is { Count: > 0 })
-            SetOption("http-header-fields", string.Join(",", httpHeaderFields));
-
-        var err = MpvNative.Initialize(_handle);
-        if (err < 0)
+        lock (_lifecycleLock)
         {
-            var h = _handle;
-            _handle = IntPtr.Zero;
-            MpvNative.TerminateDestroy(h);
-            throw new InvalidOperationException($"mpv_initialize başarısız: {err}");
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_handle != IntPtr.Zero)
+                return;
+
+            _handle = MpvNative.Create();
+            if (_handle == IntPtr.Zero)
+                throw new InvalidOperationException("mpv_create null döndü. libmpv-2.dll bulunamadı mı?");
+
+            SetOption("wid", hwnd.ToInt64().ToString(CultureInfo.InvariantCulture)); // initialize'dan ÖNCE
+            SetOption("hwdec", "auto-safe");
+            SetOption("keep-open", "yes");
+            SetOption("input-default-bindings", "no");
+            SetOption("terminal", "no");
+
+            if (!string.IsNullOrWhiteSpace(userAgent))
+                SetOption("user-agent", userAgent);
+            if (httpHeaderFields is { Count: > 0 })
+                SetOption("http-header-fields", string.Join(",", httpHeaderFields));
+
+            var err = MpvNative.Initialize(_handle);
+            if (err < 0)
+            {
+                var h = _handle;
+                _handle = IntPtr.Zero;
+                MpvNative.TerminateDestroy(h);
+                throw new InvalidOperationException($"mpv_initialize başarısız: {err}");
+            }
+
+            MpvNative.ObserveProperty(_handle, 1, "time-pos", MpvNative.FormatDouble);
+            MpvNative.ObserveProperty(_handle, 2, "duration", MpvNative.FormatDouble);
+            MpvNative.ObserveProperty(_handle, 3, "pause", MpvNative.FormatFlag);
+            MpvNative.ObserveProperty(_handle, 4, "volume", MpvNative.FormatDouble);
+            MpvNative.ObserveProperty(_handle, 5, "mute", MpvNative.FormatFlag);
+
+            _running = true;
+            _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "mpv-event" };
+            _eventThread.Start();
         }
-
-        MpvNative.ObserveProperty(_handle, 1, "time-pos", MpvNative.FormatDouble);
-        MpvNative.ObserveProperty(_handle, 2, "duration", MpvNative.FormatDouble);
-        MpvNative.ObserveProperty(_handle, 3, "pause", MpvNative.FormatFlag);
-        MpvNative.ObserveProperty(_handle, 4, "volume", MpvNative.FormatDouble);
-        MpvNative.ObserveProperty(_handle, 5, "mute", MpvNative.FormatFlag);
-
-        _running = true;
-        _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "mpv-event" };
-        _eventThread.Start();
 
         StatusChanged?.Invoke("mpv hazır");
     }
 
     public void Load(string url)
     {
-        EnsureInitialized();
+        var h = RequireHandle();
         lock (_seekLock)
             _pendingSeek = null;
-        var err = MpvNative.CommandAsync(_handle, "loadfile", url, "replace");
+        var err = MpvNative.CommandAsync(h, "loadfile", url, "replace");
         StatusChanged?.Invoke(err == 0 ? "yükleniyor..." : $"loadfile hata: {err}");
     }
 
     public void Stop()
     {
-        if (!IsInitialized) return;
-        MpvNative.CommandAsync(_handle, "stop");
+        var h = TryGetHandle();
+        if (h == IntPtr.Zero) return;
+        MpvNative.CommandAsync(h, "stop");
         StatusChanged?.Invoke("durduruldu");
     }
 
@@ -103,19 +110,21 @@ public sealed class MpvController : IDisposable
 
     public void SeekTo(double seconds)
     {
-        if (!IsInitialized) return;
-        MpvNative.CommandAsync(_handle, "seek",
+        var h = TryGetHandle();
+        if (h == IntPtr.Zero) return;
+        MpvNative.CommandAsync(h, "seek",
             Math.Max(0, seconds).ToString(CultureInfo.InvariantCulture), "absolute");
     }
 
     public void SeekRelative(double deltaSeconds)
     {
-        if (!IsInitialized) return;
-        MpvNative.CommandAsync(_handle, "seek",
+        var h = TryGetHandle();
+        if (h == IntPtr.Zero) return;
+        MpvNative.CommandAsync(h, "seek",
             deltaSeconds.ToString(CultureInfo.InvariantCulture), "relative");
     }
 
-    public double Volume => _volume;
+    public double Volume => Volatile.Read(ref _volume);
 
     public bool IsPaused => _paused;
 
@@ -123,17 +132,19 @@ public sealed class MpvController : IDisposable
 
     public void SetVolume(double volume)
     {
-        if (!IsInitialized) return;
+        var h = TryGetHandle();
+        if (h == IntPtr.Zero) return;
         var clamped = Math.Clamp(volume, 0, 100);
-        _volume = clamped;
-        MpvNative.SetPropertyString(_handle, "volume", clamped.ToString(CultureInfo.InvariantCulture));
+        Volatile.Write(ref _volume, clamped);
+        MpvNative.SetPropertyString(h, "volume", clamped.ToString(CultureInfo.InvariantCulture));
     }
 
     public void SetMuted(bool muted)
     {
-        if (!IsInitialized) return;
+        var h = TryGetHandle();
+        if (h == IntPtr.Zero) return;
         _muted = muted;
-        MpvNative.SetPropertyString(_handle, "mute", muted ? "yes" : "no");
+        MpvNative.SetPropertyString(h, "mute", muted ? "yes" : "no");
     }
 
     /// <summary>Bir dosya yüklenmiş/oynuyor mu? (tıkla-duraklat korumasında kullanılır)</summary>
@@ -141,9 +152,9 @@ public sealed class MpvController : IDisposable
 
     public void SetPaused(bool paused)
     {
-        EnsureInitialized();
+        var h = RequireHandle();
         _paused = paused;
-        MpvNative.SetPropertyString(_handle, "pause", paused ? "yes" : "no");
+        MpvNative.SetPropertyString(h, "pause", paused ? "yes" : "no");
     }
 
     public void TogglePause() => SetPaused(!_paused);
@@ -151,17 +162,17 @@ public sealed class MpvController : IDisposable
     /// <summary>Stream isteği için User-Agent + HTTP header'ları (loadfile'dan önce çağrılır).</summary>
     public void SetStreamHeaders(string? userAgent, IReadOnlyList<string>? httpHeaderFields)
     {
-        EnsureInitialized();
+        var h = RequireHandle();
         if (!string.IsNullOrWhiteSpace(userAgent))
-            MpvNative.SetPropertyString(_handle, "user-agent", userAgent);
+            MpvNative.SetPropertyString(h, "user-agent", userAgent);
         if (httpHeaderFields is { Count: > 0 })
-            MpvNative.SetPropertyString(_handle, "http-header-fields", string.Join(",", httpHeaderFields));
+            MpvNative.SetPropertyString(h, "http-header-fields", string.Join(",", httpHeaderFields));
     }
 
     public string GetPropertyString(string name)
     {
-        EnsureInitialized();
-        var ptr = MpvNative.GetPropertyString(_handle, name);
+        var h = RequireHandle();
+        var ptr = MpvNative.GetPropertyString(h, name);
         try { return MpvNative.PtrToUtf8(ptr) ?? string.Empty; }
         finally { MpvNative.Free(ptr); }
     }
@@ -240,8 +251,8 @@ public sealed class MpvController : IDisposable
                 }
                 break;
             case "volume" when prop.Format == MpvNative.FormatDouble && prop.Data != IntPtr.Zero:
-                _volume = Marshal.PtrToStructure<double>(prop.Data);
-                var volume = _volume;
+                var volume = Marshal.PtrToStructure<double>(prop.Data);
+                Volatile.Write(ref _volume, volume);
                 DispatcherInvoke(() => VolumeChanged?.Invoke(volume));
                 break;
             case "mute" when prop.Format == MpvNative.FormatFlag && prop.Data != IntPtr.Zero:
@@ -256,11 +267,13 @@ public sealed class MpvController : IDisposable
 
     private static void DispatcherInvoke(Action action)
     {
-        var app = System.Windows.Application.Current;
-        if (app?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
-            dispatcher.InvokeAsync(action);
-        else
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.HasShutdownStarted)
+            return;
+        if (dispatcher.CheckAccess())
             action();
+        else
+            dispatcher.InvokeAsync(action);
     }
 
     private void SetOption(string name, string value)
@@ -270,28 +283,52 @@ public sealed class MpvController : IDisposable
             StatusChanged?.Invoke($"option {name} reddedildi ({err})");
     }
 
-    private void EnsureInitialized()
+    private IntPtr TryGetHandle()
     {
-        if (!IsInitialized)
+        lock (_lifecycleLock)
+            return _disposed ? IntPtr.Zero : _handle;
+    }
+
+    private IntPtr RequireHandle()
+    {
+        var h = TryGetHandle();
+        if (h == IntPtr.Zero)
             throw new InvalidOperationException("MpvController başlatılmadı (Initialize çağrılmadı).");
+        return h;
     }
 
     public void Dispose()
     {
+        Thread? threadToJoin;
+        IntPtr handleToWake;
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _running = false;
+            handleToWake = _handle;
+            threadToJoin = _eventThread;
+            _eventThread = null;
+        }
+
         // Sıra: önce event thread'i durdur (yoksa WaitEvent, destroy edilmiş
         // handle'a erişir), sonra context'i yok et.
-        _running = false;
-        if (_handle != IntPtr.Zero)
-            MpvNative.WakeUp(_handle);
+        if (handleToWake != IntPtr.Zero)
+            MpvNative.WakeUp(handleToWake);
 
-        _eventThread?.Join(TimeSpan.FromSeconds(2));
-        _eventThread = null;
+        var joined = threadToJoin is null || threadToJoin.Join(TimeSpan.FromSeconds(5));
+        if (!joined)
+            return;
 
-        if (_handle != IntPtr.Zero)
+        IntPtr handleToDestroy;
+        lock (_lifecycleLock)
         {
-            var h = _handle;
+            handleToDestroy = _handle;
             _handle = IntPtr.Zero;
-            MpvNative.TerminateDestroy(h);
         }
+
+        if (handleToDestroy != IntPtr.Zero)
+            MpvNative.TerminateDestroy(handleToDestroy);
     }
 }

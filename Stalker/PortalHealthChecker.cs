@@ -24,6 +24,10 @@ public static class PortalHealthChecker
             await client.HandshakeAsync(ct);
             return PortalHealth.Online;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch
         {
             return PortalHealth.Offline;

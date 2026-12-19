@@ -586,13 +586,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             return;
         }
 
-        IsBusy = true;
+        BeginBusy();
         try
         {
             UpsertActivePortal(config);
             _portalKey = WatchStore.PortalKeyFor(config);
             ClearCatalogView();
 
+            _session?.Dispose();
             _http?.Dispose();
             _http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             var client = new StalkerClient(_http, config, LogFromClient);
@@ -608,7 +609,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
             LoadMoreCommand.NotifyCanExecuteChanged();
         }
     }
@@ -725,12 +726,27 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     private bool CanDeletePortal() => !IsBusy && SelectedPortal is not null;
 
+    private int _busyCount;
+
+    private void BeginBusy()
+    {
+        _busyCount++;
+        IsBusy = true;
+    }
+
+    private void EndBusy()
+    {
+        if (_busyCount > 0)
+            _busyCount--;
+        IsBusy = _busyCount > 0;
+    }
+
     private async Task SwitchSectionAsync(PlayerSection section)
     {
         if (_session is null)
             return;
 
-        IsBusy = true;
+        BeginBusy();
         try
         {
             if (section == PlayerSection.Favorites)
@@ -773,7 +789,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
             LoadMoreCommand.NotifyCanExecuteChanged();
         }
     }
@@ -786,7 +802,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         if (_session is null || SelectedCategory is null)
             return;
 
-        IsBusy = true;
+        // Yeni kategori/bölüm seçilirse önceki yüklemeyi iptal et (Favoriler dahil eski liste karışmasın).
+        // Dispose etme: önceki yükleme token'ı hâlâ kullanıyor olabilir (yarış); CTS'i GC toplar.
+        _itemsLoadCts?.Cancel();
+        _itemsLoadCts = new CancellationTokenSource();
+        var ct = _itemsLoadCts.Token;
+
+        BeginBusy();
         try
         {
             if (ActiveSection == PlayerSection.Favorites)
@@ -800,12 +822,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 Status = $"Favorilerim: {favorites.Count} öğe.";
                 return;
             }
-
-            // Yeni kategori seçilirse önceki yüklemeyi iptal et (eski kategori listeye karışmasın).
-            _itemsLoadCts?.Cancel();
-            _itemsLoadCts?.Dispose();
-            _itemsLoadCts = new CancellationTokenSource();
-            var ct = _itemsLoadCts.Token;
 
             // Belirli bir kategoride TÜM öğeler çekilir (örn. 70 öğe = 5 sayfa);
             // "Tüm ..."/panelin "All" kategorisi devasa olduğundan tek sayfayla yetinilir.
@@ -870,7 +886,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
         finally
         {
-            IsBusy = false;
+            EndBusy();
             LoadMoreCommand.NotifyCanExecuteChanged();
         }
     }

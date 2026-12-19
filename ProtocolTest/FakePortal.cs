@@ -13,6 +13,7 @@ internal sealed class FakePortal : HttpMessageHandler
     public bool FailFirstGenres { get; init; }
     public bool RequireDoAuth { get; init; }
     public bool VodSeriesMode { get; init; }
+    public bool OmitTotalItems { get; init; }
 
     public string? LastCreateLinkType;
     public string? LastCreateLinkSeries;
@@ -122,8 +123,16 @@ internal sealed class FakePortal : HttpMessageHandler
                 return """{"js":{"total_items":2,"data":[{"id":"70","video_id":"700","name":"Sezon 1","is_season":true},{"id":"71","video_id":"700","name":"Fragmanlar","is_season":false}]}}""";
             }
 
-            return page == "1"
-                ? """{"js":{"total_items":2,"max_page_items":10,"data":[{"id":"101","name":"Sahte Film","cmd":"ffmpeg /media/film_1.mp4","category_id":"11","screenshot_uri":"/posters/film1.jpg","year":"2024-05-17"},{"id":"102","name":"Sahte Film İki","cmd":"ffmpeg /media/film_2.mp4","category_id":"11","screenshot_uri":"http://cdn.example.test/posters/film2.jpg","year":"N/A","rating":"N/A","description":"N/A"}]}}"""
+            if (page == "1")
+            {
+                const string items = """{"id":"101","name":"Sahte Film","cmd":"ffmpeg /media/film_1.mp4","category_id":"11","screenshot_uri":"/posters/film1.jpg","year":"2024-05-17"},{"id":"102","name":"Sahte Film İki","cmd":"ffmpeg /media/film_2.mp4","category_id":"11","screenshot_uri":"http://cdn.example.test/posters/film2.jpg","year":"N/A","rating":"N/A","description":"N/A"}""";
+                return OmitTotalItems
+                    ? "{\"js\":{\"data\":[" + items + "]}}"
+                    : "{\"js\":{\"total_items\":2,\"max_page_items\":10,\"data\":[" + items + "]}}";
+            }
+
+            return OmitTotalItems
+                ? """{"js":{"data":[]}}"""
                 : """{"js":{"total_items":2,"data":[]}}""";
         }
 

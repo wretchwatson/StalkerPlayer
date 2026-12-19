@@ -10,7 +10,9 @@ namespace StalkerPlayer.UI.Converters;
 /// </summary>
 public sealed class ImageUrlConverter : IValueConverter
 {
-    private static readonly Dictionary<string, BitmapImage> Cache = new();
+    private const int MaxCacheEntries = 500;
+    private static readonly Dictionary<string, (BitmapImage Image, LinkedListNode<string> Node)> Cache = new();
+    private static readonly LinkedList<string> Lru = new();
     private static readonly object Gate = new();
 
     public object? Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -21,7 +23,11 @@ public sealed class ImageUrlConverter : IValueConverter
         lock (Gate)
         {
             if (Cache.TryGetValue(url, out var cached))
-                return cached;
+            {
+                Lru.Remove(cached.Node);
+                Lru.AddLast(cached.Node);
+                return cached.Image;
+            }
 
             try
             {
@@ -33,7 +39,13 @@ public sealed class ImageUrlConverter : IValueConverter
                 image.EndInit();
                 // NOT: Freeze() yapma — indirilen görsel donunca DownloadCompleted
                 // değişimi Image'a yansımaz; ikon ilk girişte boş, kategori değiştirince görünür.
-                Cache[url] = image;
+                if (Cache.Count >= MaxCacheEntries && Lru.First is { } oldest)
+                {
+                    Lru.RemoveFirst();
+                    Cache.Remove(oldest.Value);
+                }
+                var node = Lru.AddLast(url);
+                Cache[url] = (image, node);
                 return image;
             }
             catch

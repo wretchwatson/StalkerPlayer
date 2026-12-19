@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private readonly MpvController _mpv = new();
     private readonly MainWindowViewModel _viewModel;
     private bool _syncingPassword;
+    private bool _seekedOnDown;
 
     private bool _isFullscreen;
     private FullscreenOsdWindow? _osdWindow;
@@ -104,14 +105,30 @@ public partial class MainWindow : Window
 
     private void EpisodeList_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (!IsClickOnListItem<System.Windows.Controls.ListBoxItem>(e.OriginalSource))
+            return;
         if (_viewModel.PlayEpisodeCommand.CanExecute(null))
             _viewModel.PlayEpisodeCommand.Execute(null);
     }
 
     private void ItemList_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (!IsClickOnListItem<System.Windows.Controls.ListViewItem>(e.OriginalSource))
+            return;
         if (_viewModel.PlaySelectedCommand.CanExecute(null))
             _viewModel.PlaySelectedCommand.Execute(null);
+    }
+
+    private static bool IsClickOnListItem<TItem>(object originalSource) where TItem : DependencyObject
+    {
+        var current = originalSource as DependencyObject;
+        while (current is not null)
+        {
+            if (current is TItem)
+                return true;
+            current = System.Windows.Media.VisualTreeHelper.GetParent(current);
+        }
+        return false;
     }
 
     private void FullscreenButton_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
@@ -189,6 +206,7 @@ public partial class MainWindow : Window
     private void SeekSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         _viewModel.IsSeeking = true;
+        _seekedOnDown = false;
 
         // Track'e tıklama varsayılan şablonda yalnızca ±LargeChange adım atar;
         // tıklanan noktaya doğrudan gitmek için konumu kendimiz hesaplıyoruz.
@@ -201,6 +219,8 @@ public partial class MainWindow : Window
         {
             slider.Value = value;
             _viewModel.SeekToPoint(value);
+            _viewModel.IsSeeking = false;
+            _seekedOnDown = true; // MouseUp'ta aynı noktaya ikinci seek'i engelle
             e.Handled = true; // RepeatButton'ın LargeChange adımını engelle
         }
     }
@@ -227,6 +247,11 @@ public partial class MainWindow : Window
     private void SeekSlider_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         _viewModel.IsSeeking = false;
+        if (_seekedOnDown)
+        {
+            _seekedOnDown = false;
+            return;
+        }
         if (sender is System.Windows.Controls.Slider slider)
             _viewModel.SeekToPoint(slider.Value);
     }
@@ -380,5 +405,6 @@ public partial class MainWindow : Window
         _osdWindow = null;
         _viewModel.Dispose();
         _mpv.Dispose();
+        ThemeService.Shutdown();
     }
 }

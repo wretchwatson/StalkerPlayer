@@ -120,6 +120,8 @@ public sealed partial class StalkerClient
             throw new StalkerPortalException("Hesap bloklu: " + Redact(GetString(js, "msg", "block_msg") ?? "portal mesajı yok"));
         if (status == 2)
         {
+            if (authSecondStep)
+                throw new StalkerAuthException("do_auth sonrası portal hâlâ status:2 döndürüyor.");
             if (string.IsNullOrEmpty(_config.Username))
                 throw new StalkerCredentialsRequiredException(
                     "Portal kullanıcı adı/şifre istiyor (get_profile status:2) ama config'de yok.");
@@ -151,8 +153,16 @@ public sealed partial class StalkerClient
     public async Task AuthenticateAsync(CancellationToken ct = default)
     {
         Token = null;
-        await HandshakeAsync(ct);
-        await GetProfileAsync(ct: ct);
+        try
+        {
+            await HandshakeAsync(ct);
+            await GetProfileAsync(ct: ct);
+        }
+        catch
+        {
+            Token = null;
+            throw;
+        }
     }
 
     // MAG250 profil parametreleri (tutarlı bir cihaz taklidi için sabitler)
@@ -174,8 +184,15 @@ public sealed partial class StalkerClient
     internal async Task<JsonElement> SendRawAsync(Dictionary<string, string> parameters, CancellationToken ct)
     {
         var text = await SendTextAsync(parameters, ct);
-        using var doc = JsonDocument.Parse(text);
-        return doc.RootElement.Clone();
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException ex)
+        {
+            throw new StalkerPortalException($"Geçersiz JSON yanıtı ({ex.Message}): " + Redact(Truncate(text, 200)));
+        }
     }
 
     /// <summary>
@@ -185,14 +202,30 @@ public sealed partial class StalkerClient
     internal async Task<JsonElement> SendAsync(Dictionary<string, string> parameters, CancellationToken ct)
     {
         var text = await SendTextAsync(parameters, ct);
-        using var doc = JsonDocument.Parse(text);
-        var root = doc.RootElement.Clone();
+        JsonElement root;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            root = doc.RootElement.Clone();
+        }
+        catch (JsonException ex)
+        {
+            throw new StalkerPortalException($"Geçersiz JSON yanıtı ({ex.Message}): " + Redact(Truncate(text, 200)));
+        }
 
         if (root.ValueKind == JsonValueKind.Object &&
-            root.TryGetProperty("js", out var js) &&
-            js.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            root.TryGetProperty("js", out var js))
         {
-            return js;
+            if (js.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                return js;
+
+            if (js.ValueKind == JsonValueKind.String)
+            {
+                var jsText = js.GetString() ?? string.Empty;
+                var lower = jsText.ToLowerInvariant();
+                if (AuthFailurePhrases.Any(ph => lower.Contains(ph, StringComparison.Ordinal)))
+                    throw new StalkerAuthException("Portal auth hatası döndürdü: " + Redact(Truncate(jsText, 120)));
+            }
         }
         return root;
     }
@@ -200,7 +233,8 @@ public sealed partial class StalkerClient
     private async Task<string> SendTextAsync(Dictionary<string, string> parameters, CancellationToken ct)
     {
         var query = BuildQuery(parameters);
-        using var request = new HttpRequestMessage(HttpMethod.Get, _config.EndpointUri + "?" + query);
+        var separator = _config.EndpointUri.Query.Length > 0 ? "&" : "?";
+        using var request = new HttpRequestMessage(HttpMethod.Get, _config.EndpointUri + separator + query);
 
         request.Headers.TryAddWithoutValidation("Cookie",
             $"mac={_config.MacAddress}; stb_lang=en_US@rg=dezzzz; timezone={_config.TimeZone}");
@@ -224,8 +258,12 @@ public sealed partial class StalkerClient
             throw new StalkerPortalException($"HTTP {(int)response.StatusCode}: {Redact(Truncate(text, 200))}");
         }
 
-        var trimmed = text.TrimStart();
-        if (trimmed.Length == 0 || !trimmed.StartsWith('{'))
+        var trimmed = text.Trim();
+        var looksJson = trimmed.StartsWith('{') ||
+                        trimmed.StartsWith('[') ||
+                        trimmed.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                        trimmed.Equals("false", StringComparison.OrdinalIgnoreCase);
+        if (!looksJson)
         {
             var lower = trimmed.ToLowerInvariant();
             if (AuthFailurePhrases.Any(ph => lower.Contains(ph, StringComparison.Ordinal)) || trimmed.Length == 0)
