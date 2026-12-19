@@ -41,6 +41,12 @@ public partial class MainWindow : Window
         {
             if (args.PropertyName == nameof(MainWindowViewModel.Password))
                 SyncPasswordBox();
+
+            // Dizi bolumune geciste / dizi seciminde seri satiri 0'a inmis olamaz.
+            if ((args.PropertyName == nameof(MainWindowViewModel.IsSeriesSection) ||
+                 args.PropertyName == nameof(MainWindowViewModel.SelectedItem)) &&
+                _viewModel.IsSeriesSection)
+                EnsureSeriesRowVisible();
         };
 
         _mpv.StatusChanged += text => _viewModel.Status = text;
@@ -322,8 +328,18 @@ public partial class MainWindow : Window
         CategoryColumn.Width = _savedCategoryWidth;
         MainSplitterColumn.Width = _savedSplitterWidth;
         VideoSplitterRow.Height = _savedVideoSplitterHeight;
-        SeriesRow.Height = _savedSeriesHeight;
+        // Kaydedilmis seri satiri 0 ise (yarim kalmis tam ekran / splitter) Auto'ya don.
+        SeriesRow.Height = _savedSeriesHeight.IsAbsolute && _savedSeriesHeight.Value <= 0
+            ? GridLength.Auto
+            : _savedSeriesHeight;
         CatalogRow.Height = _savedCatalogHeight;
+    }
+
+    /// <summary>Seri satırı splitter/tam-ekran ile 0'a inmişse Auto'ya geri al.</summary>
+    private void EnsureSeriesRowVisible()
+    {
+        if (SeriesRow.Height.IsAbsolute && SeriesRow.Height.Value <= 0)
+            SeriesRow.Height = GridLength.Auto;
     }
 
     private void Window_BoundsChanged(object? sender, EventArgs e)
