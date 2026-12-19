@@ -33,6 +33,12 @@
                             Command="{Binding DeletePortalCommand}"
                             ToolTip="Seçili listeyi sil" />
                     <TextBlock DockPanel.Dock="Left" Text="Liste Adı:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <ComboBox x:Name="ThemeComboBox" DockPanel.Dock="Right" Width="125" Margin="6,0,0,0"
+                              VerticalAlignment="Center"
+                              ItemsSource="{Binding ThemeLabels}"
+                              SelectedIndex="{Binding ThemeModeIndex}"
+                              ToolTip="Görünüm teması: Sistem (Windows tercihi) / Koyu / Açık" />
+                    <TextBlock DockPanel.Dock="Right" Text="Görünüm:" VerticalAlignment="Center" Margin="12,0,0,0" />
                     <TextBox Text="{Binding PortalName, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="Listeye verilecek isim (boşsa sunucu adı kullanılır)" />
                 </DockPanel>
@@ -47,15 +53,6 @@
                     <TextBlock DockPanel.Dock="Left" Text="Portal:" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <TextBox Text="{Binding PortalUrl, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="Portal adresi (örn. http://panel:8080/c veya .../portal.php)" />
-                </DockPanel>
-                <DockPanel Margin="0,6,0,0">
-                    <TextBlock Text="Görünüm:" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold" />
-                    <RadioButton Content="Sistem" GroupName="ThemeMode" VerticalAlignment="Center" Margin="0,0,14,0"
-                                 IsChecked="{Binding ThemeMode, Converter={StaticResource EnumToBoolean}, ConverterParameter=System}" />
-                    <RadioButton Content="Koyu" GroupName="ThemeMode" VerticalAlignment="Center" Margin="0,0,14,0"
-                                 IsChecked="{Binding ThemeMode, Converter={StaticResource EnumToBoolean}, ConverterParameter=Dark}" />
-                    <RadioButton Content="Açık" GroupName="ThemeMode" VerticalAlignment="Center"
-                                 IsChecked="{Binding ThemeMode, Converter={StaticResource EnumToBoolean}, ConverterParameter=Light}" />
                 </DockPanel>
                 <Expander Header="İleri: kullanıcı adı / şifre (panel isterse)" Margin="0,4,0,0">
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">

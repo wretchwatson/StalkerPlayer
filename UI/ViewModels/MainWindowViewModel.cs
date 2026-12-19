@@ -138,10 +138,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     private string _status = string.Empty;
 
-    [ObservableProperty]
-    private AppThemeMode _themeMode = ThemeService.Mode;
+    // Görünüm açılır menüsü etiketleri (enum sırası: System, Dark, Light)
+    public IReadOnlyList<string> ThemeLabels { get; } = ["Sistem", "Koyu", "Açık"];
 
-    partial void OnThemeModeChanged(AppThemeMode value) => ThemeService.SetMode(value);
+    [ObservableProperty]
+    private int _themeModeIndex = (int)ThemeService.Mode;
+
+    partial void OnThemeModeIndexChanged(int value) =>
+        ThemeService.SetMode((AppThemeMode)Math.Clamp(value, 0, 2));
 
     [ObservableProperty]
     private string _itemFilter = string.Empty;
