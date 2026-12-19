@@ -5,6 +5,7 @@
         xmlns:conv="clr-namespace:StalkerPlayer.UI.Converters"
         Title="StalkerPlayer" Width="1280" Height="820" MinWidth="900" MinHeight="600"
         Icon="pack://application:,,,/Assets/icon.ico"
+        Background="{DynamicResource AppBackground}" Foreground="{DynamicResource TextPrimary}"
         PreviewKeyDown="Window_PreviewKeyDown"
         LocationChanged="Window_BoundsChanged"
         SizeChanged="Window_BoundsChanged"
@@ -16,7 +17,7 @@
     </Window.Resources>
     <DockPanel>
         <!-- Ayarlar çubuğu -->
-        <Border x:Name="SettingsBar" DockPanel.Dock="Top" Padding="8" Background="#F3F3F3" BorderBrush="#DDD" BorderThickness="0,0,0,1">
+        <Border x:Name="SettingsBar" DockPanel.Dock="Top" Padding="8" Background="{DynamicResource PanelBackground}" BorderBrush="{DynamicResource BorderColor}" BorderThickness="0,0,0,1">
             <StackPanel>
                 <!-- Kayıtlı Stalker listeleri + Liste adı -->
                 <DockPanel LastChildFill="True" Margin="0,0,0,6">
@@ -24,7 +25,6 @@
                     <ComboBox DockPanel.Dock="Left" Width="260"
                               ItemsSource="{Binding Portals}"
                               SelectedItem="{Binding SelectedPortal}"
-                              DisplayMemberPath="DisplayLabel"
                               ToolTip="Seçtiğin Stalker listesine otomatik bağlanır" />
                     <Button DockPanel.Dock="Left" Content="+ Yeni" Width="68" Margin="6,0,0,0"
                             Command="{Binding NewPortalCommand}"
@@ -47,6 +47,15 @@
                     <TextBlock DockPanel.Dock="Left" Text="Portal:" VerticalAlignment="Center" Margin="0,0,6,0" />
                     <TextBox Text="{Binding PortalUrl, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="Portal adresi (örn. http://panel:8080/c veya .../portal.php)" />
+                </DockPanel>
+                <DockPanel Margin="0,6,0,0">
+                    <TextBlock Text="Görünüm:" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold" />
+                    <RadioButton Content="Sistem" GroupName="ThemeMode" VerticalAlignment="Center" Margin="0,0,14,0"
+                                 IsChecked="{Binding ThemeMode, Converter={StaticResource EnumToBoolean}, ConverterParameter=System}" />
+                    <RadioButton Content="Koyu" GroupName="ThemeMode" VerticalAlignment="Center" Margin="0,0,14,0"
+                                 IsChecked="{Binding ThemeMode, Converter={StaticResource EnumToBoolean}, ConverterParameter=Dark}" />
+                    <RadioButton Content="Açık" GroupName="ThemeMode" VerticalAlignment="Center"
+                                 IsChecked="{Binding ThemeMode, Converter={StaticResource EnumToBoolean}, ConverterParameter=Light}" />
                 </DockPanel>
                 <Expander Header="İleri: kullanıcı adı / şifre (panel isterse)" Margin="0,4,0,0">
                     <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
@@ -75,7 +84,7 @@
 
         <!-- Durum satırı -->
         <TextBlock x:Name="StatusBar" DockPanel.Dock="Bottom" Margin="8,4"
-                   Text="{Binding Status}" TextWrapping="Wrap" Foreground="#333" />
+                   Text="{Binding Status}" TextWrapping="Wrap" Foreground="{DynamicResource TextPrimary}" />
 
         <!-- Kontrol paneli (video altı): timeline + transport + ses (normal modda da tam işlev) -->
         <StackPanel x:Name="BottomControls" DockPanel.Dock="Bottom" Margin="8,0,8,4">
@@ -94,7 +103,7 @@
                         PreviewMouseLeftButtonUp="SeekSlider_PreviewMouseLeftButtonUp"
                         PreviewKeyUp="SeekSlider_PreviewKeyUp" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
-                    <TextBlock VerticalAlignment="Center" FontFamily="Consolas" Foreground="#555"
+                    <TextBlock VerticalAlignment="Center" FontFamily="Consolas" Foreground="{DynamicResource TextSecondary}"
                                Text="{Binding RemainingText}" />
                     <Border Background="#D32F2F" CornerRadius="4" Padding="7,2" Margin="8,0,0,0"
                             VerticalAlignment="Center"
@@ -145,7 +154,7 @@
                          DisplayMemberPath="Title" />
             </Grid>
 
-            <GridSplitter x:Name="MainSplitter" Grid.Column="1" HorizontalAlignment="Stretch" />
+            <GridSplitter x:Name="MainSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{DynamicResource BorderColor}" />
 
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
@@ -160,7 +169,7 @@
                     <player:MpvHost x:Name="VideoHost" />
                 </Border>
 
-                <GridSplitter x:Name="VideoSplitter" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                <GridSplitter x:Name="VideoSplitter" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Background="{DynamicResource BorderColor}" />
 
                 <!-- Dizi detayı: sezonlar + bölümler (yalnız Diziler bölümünde görünür) -->
                 <Border x:Name="SeriesPanel" Grid.Row="2" Margin="8,6,8,0" Height="175"
@@ -235,9 +244,9 @@
                         </ListView.View>
                     </ListView>
                     <TextBlock Grid.Row="2" Margin="8,0,8,4" TextWrapping="Wrap" MaxHeight="84"
-                               TextTrimming="CharacterEllipsis" Foreground="#444"
+                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondary}"
                                Text="{Binding SelectedItemDetails}" />
-                    <TextBlock Grid.Row="3" Margin="8,0,8,6" Foreground="#666"
+                    <TextBlock Grid.Row="3" Margin="8,0,8,6" Foreground="{DynamicResource TextSecondary}"
                                Text="Oynatmak için öğeye çift tıkla." />
                 </Grid>
             </Grid>

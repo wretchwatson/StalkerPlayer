@@ -9,6 +9,7 @@ using StalkerPlayer.Core;
 using StalkerPlayer.Player;
 using StalkerPlayer.Stalker;
 using StalkerPlayer.Storage;
+using StalkerPlayer.UI.Theming;
 
 namespace StalkerPlayer.UI.ViewModels;
 
@@ -136,6 +137,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     private string _status = string.Empty;
+
+    [ObservableProperty]
+    private AppThemeMode _themeMode = ThemeService.Mode;
+
+    partial void OnThemeModeChanged(AppThemeMode value) => ThemeService.SetMode(value);
 
     [ObservableProperty]
     private string _itemFilter = string.Empty;

@@ -13,6 +13,8 @@ public sealed class PortalProfile
     public required PortalConfig Config { get; set; }
 
     public string DisplayLabel => $"{Name} ({Config.MacAddress})";
+
+    public override string ToString() => DisplayLabel;
 }
 
 public sealed record PortalStoreSnapshot(IReadOnlyList<PortalProfile> Portals, string? ActivePortalId);

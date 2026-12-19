@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using StalkerPlayer.Player;
+using StalkerPlayer.UI.Theming;
 using StalkerPlayer.UI.ViewModels;
 
 namespace StalkerPlayer.UI.Views;
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ThemeService.Initialize(this);
 
         _viewModel = new MainWindowViewModel(_mpv);
         DataContext = _viewModel;
