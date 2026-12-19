@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,15 +7,35 @@ using StalkerPlayer.Core;
 
 namespace StalkerPlayer.Storage;
 
-public sealed class PortalProfile
+public sealed class PortalProfile : INotifyPropertyChanged
 {
     public required string Id { get; init; }
     public required string Name { get; set; }
     public required PortalConfig Config { get; set; }
 
+    private PortalHealth _health = PortalHealth.Unknown;
+
+    /// <summary>Çalışma zamanı sağlık durumu (IPTVnator'daki yeşil/kırmızı nokta).</summary>
+    public PortalHealth Health
+    {
+        get => _health;
+        set
+        {
+            if (_health == value)
+                return;
+            _health = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Health)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsOffline)));
+        }
+    }
+
+    public bool IsOffline => Health == PortalHealth.Offline;
+
     public string DisplayLabel => $"{Name} ({Config.MacAddress})";
 
     public override string ToString() => DisplayLabel;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public sealed record PortalStoreSnapshot(IReadOnlyList<PortalProfile> Portals, string? ActivePortalId);

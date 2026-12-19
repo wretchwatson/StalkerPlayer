@@ -251,6 +251,25 @@ internal static class Program
         {
             try { File.Delete(portalsPath); } catch { /* test temizliği */ }
         }
+
+        // Portal sağlık yoklaması: sahte portal çevrimiçi, hata fırlatan çevrimdışı
+        using (var onlineHttp = new HttpClient(new FakePortal()))
+        {
+            var health = await PortalHealthChecker.CheckAsync(config, onlineHttp);
+            Check(health == PortalHealth.Online, "sağlık yoklaması: handshake başarılı = Online");
+        }
+        using (var offlineHttp = new HttpClient(new ThrowingHandler()))
+        {
+            var health = await PortalHealthChecker.CheckAsync(config, offlineHttp);
+            Check(health == PortalHealth.Offline, "sağlık yoklaması: hata = Offline");
+        }
+    }
+
+    private sealed class ThrowingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            throw new HttpRequestException("sahte ag hatasi");
     }
 
     private static void Check(bool condition, string name)

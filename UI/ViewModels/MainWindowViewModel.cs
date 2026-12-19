@@ -92,6 +92,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         {
             Status = "Liste adı, portal adresi ve MAC girip Bağlan'a bas.";
         }
+
+        _ = CheckAllPortalsHealthAsync();
+    }
+
+    private async Task CheckPortalHealthAsync(PortalProfile profile)
+    {
+        var health = await PortalHealthChecker.CheckAsync(profile.Config);
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            await dispatcher.InvokeAsync(() => profile.Health = health);
+        else
+            profile.Health = health;
+    }
+
+    private async Task CheckAllPortalsHealthAsync()
+    {
+        var tasks = Portals.Select(CheckPortalHealthAsync).ToList();
+        if (tasks.Count > 0)
+            await Task.WhenAll(tasks);
     }
 
     public ObservableCollection<PortalProfile> Portals { get; } = [];
@@ -610,6 +629,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             target = Portals.FirstOrDefault(p => WatchStore.PortalKeyFor(p.Config) == key);
         }
 
+        PortalProfile? checkedProfile = null;
+
         _suppressPortalSelectionConnect = true;
         try
         {
@@ -620,12 +641,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 if (idx >= 0)
                     Portals[idx] = updated;
                 SelectedPortal = updated;
+                checkedProfile = updated;
             }
             else
             {
                 var created = new PortalProfile { Id = Guid.NewGuid().ToString("N"), Name = name, Config = config };
                 Portals.Add(created);
                 SelectedPortal = created;
+                checkedProfile = created;
             }
         }
         finally
@@ -634,6 +657,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         }
 
         PortalConfigStore.SaveAll(Portals, SelectedPortal?.Id);
+
+        if (checkedProfile is not null)
+            _ = CheckPortalHealthAsync(checkedProfile);
     }
 
     [RelayCommand]

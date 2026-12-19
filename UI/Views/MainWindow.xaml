@@ -13,6 +13,7 @@
     <Window.Resources>
         <conv:EnumToBooleanConverter x:Key="EnumToBoolean" />
         <conv:ImageUrlConverter x:Key="ImageUrl" />
+        <conv:HealthBrushConverter x:Key="HealthBrush" />
         <BooleanToVisibilityConverter x:Key="BoolVis" />
     </Window.Resources>
     <DockPanel>
@@ -25,7 +26,20 @@
                     <ComboBox DockPanel.Dock="Left" Width="260"
                               ItemsSource="{Binding Portals}"
                               SelectedItem="{Binding SelectedPortal}"
-                              ToolTip="Seçtiğin Stalker listesine otomatik bağlanır" />
+                              ToolTip="Seçtiğin Stalker listesine otomatik bağlanır">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="9" Height="9" Margin="0,0,8,0" VerticalAlignment="Center"
+                                             Fill="{Binding Health, Converter={StaticResource HealthBrush}}" />
+                                    <TextBlock Text="{Binding DisplayLabel}" VerticalAlignment="Center" />
+                                    <TextBlock Text="Yanıt vermiyor" Margin="8,0,0,0" VerticalAlignment="Center"
+                                               Foreground="#E74C3C" FontSize="11"
+                                               Visibility="{Binding IsOffline, Converter={StaticResource BoolVis}}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                     <Button DockPanel.Dock="Left" Content="+ Yeni" Width="68" Margin="6,0,0,0"
                             Command="{Binding NewPortalCommand}"
                             ToolTip="Yeni Stalker listesi ekle" />
