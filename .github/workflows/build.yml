@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # libmpv-2.dll repoda yok (bkz. Player/native/README.md); sabitlenmiş
+      # shinchiro build'ini indirip hash doğrulaması yapıyoruz.
+      - name: Download libmpv (pinned shinchiro build)
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z'
+          curl.exe -L --fail --retry 3 -o mpv-dev.7z $url
+          & 'C:\Program Files\7-Zip\7z.exe' x -y '-oPlayer\native' mpv-dev.7z 'libmpv-2.dll'
+          $hash = (Get-FileHash 'Player\native\libmpv-2.dll' -Algorithm SHA256).Hash
+          $expected = '0CDEA144D82472C0FA7B74E6184D30CBEA123D2BCAD9F4F8DEC9BDED4FCCB62A'
+          if ($hash -ne $expected) { throw "libmpv SHA256 uyusmazligi: $hash" }
+          Write-Host "libmpv OK: $hash"
+
+      - name: Build (Release)
+        run: dotnet build -c Release --nologo
+
+      - name: Protocol fixture tests
+        run: dotnet run --project ProtocolTest -c Release --no-launch-profile
+
+      - name: Publish
+        run: dotnet publish -c Release -r win-x64 --self-contained false -p:Platform=x64 -o publish --nologo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StalkerPlayer-win-x64
+          path: publish

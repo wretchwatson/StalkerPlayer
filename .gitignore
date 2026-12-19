@@ -1,5 +1,6 @@
 bin/
 obj/
+publish/
 .dotnet/
 Player/native/libmpv-2.dll
 *.user
