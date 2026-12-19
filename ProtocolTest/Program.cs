@@ -284,7 +284,7 @@ internal static class Program
         // Görsel önbelleği LRU sınırına (500) saygı duyar
         var converter = new ImageUrlConverter();
         for (var i = 0; i < 505; i++)
-            converter.Convert($"http://cdn.example.test/posters/{i}.jpg", typeof(object), null, CultureInfo.InvariantCulture);
+            converter.Convert($"http://cdn.example.test/posters/{i}.jpg", typeof(object), string.Empty, CultureInfo.InvariantCulture);
         var cache = (IDictionary)typeof(ImageUrlConverter)
             .GetField("Cache", BindingFlags.Static | BindingFlags.NonPublic)!
             .GetValue(null)!;
