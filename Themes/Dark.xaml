@@ -10,4 +10,5 @@
     <SolidColorBrush x:Key="ListBackground" Color="#252525" />
     <SolidColorBrush x:Key="SelectionBackground" Color="#2F5AA6" />
     <SolidColorBrush x:Key="ButtonBackground" Color="#333333" />
+    <SolidColorBrush x:Key="HoverBackground" Color="#3A3A3A" />
 </ResourceDictionary>
