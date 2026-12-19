@@ -4,6 +4,7 @@
         xmlns:player="clr-namespace:StalkerPlayer.Player"
         xmlns:conv="clr-namespace:StalkerPlayer.UI.Converters"
         Title="StalkerPlayer" Width="1280" Height="820" MinWidth="900" MinHeight="600"
+        Icon="pack://application:,,,/Assets/icon.ico"
         PreviewKeyDown="Window_PreviewKeyDown"
         LocationChanged="Window_BoundsChanged"
         SizeChanged="Window_BoundsChanged"
