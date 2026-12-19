@@ -1,0 +1,11 @@
+bin/
+obj/
+.dotnet/
+Player/native/libmpv-2.dll
+*.user
+.vs/
+# Yerel kullanıcı verisi (DPAPI dosyaları projede olmaz ama güvence olsun)
+*.dat
+*.db
+*.db-shm
+*.db-wal

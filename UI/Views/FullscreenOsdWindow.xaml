@@ -1,0 +1,240 @@
+<Window x:Class="StalkerPlayer.UI.Views.FullscreenOsdWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="#01000000"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        MouseMove="Window_MouseMove"
+        MouseDown="Window_MouseDown"
+        MouseDoubleClick="Window_MouseDoubleClick"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <!-- IPTVnator player-controls palette -->
+        <SolidColorBrush x:Key="PcAccentBlue" Color="#4F8EFF" />
+        <SolidColorBrush x:Key="PcAccentBlueStrong" Color="#3474E8" />
+        <SolidColorBrush x:Key="PcAccentBlueHover" Color="#2A66D6" />
+        <SolidColorBrush x:Key="PcTrack" Color="#313437" />
+        <SolidColorBrush x:Key="PcText" Color="#E7ECF3" />
+        <SolidColorBrush x:Key="PcTextMuted" Color="#9AA3B2" />
+        <SolidColorBrush x:Key="PcLive" Color="#D32F2F" />
+
+        <!-- Icon button: 40x40, 12px radius, flat hover rgba(255,255,255,.1) -->
+        <Style x:Key="OsdIconButton" TargetType="Button">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="Foreground" Value="{StaticResource PcText}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="12">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#1AFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#2EFFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Primary Play/Pause button: 52px accent circle -->
+        <Style x:Key="OsdPlayButton" TargetType="Button">
+            <Setter Property="Width" Value="52" />
+            <Setter Property="Height" Value="52" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="{StaticResource PcAccentBlueStrong}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="FontSize" Value="20" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bg" Background="{TemplateBinding Background}" CornerRadius="26">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{StaticResource PcAccentBlueHover}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="#2153B5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Seek & Volume slider -->
+        <Style x:Key="OsdSlider" TargetType="Slider">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="IsMoveToPointEnabled" Value="True" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid VerticalAlignment="Center" Background="Transparent" Height="22">
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="4" CornerRadius="2" Background="{StaticResource PcAccentBlue}" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Height="4" CornerRadius="2" Background="{StaticResource PcTrack}" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Focusable="False">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Ellipse Width="14" Height="14" Fill="White"
+                                                         Stroke="#664F8EFF" StrokeThickness="3" />
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="OsdRoot" Opacity="1">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="140" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="170" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Scrim + Fullscreen Media Title -->
+        <Border Grid.Row="0" IsHitTestVisible="False">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#EB04070B" Offset="0" />
+                    <GradientStop Color="#8C04070B" Offset="0.5" />
+                    <GradientStop Color="#0004070B" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+            <DockPanel Margin="28,22,28,0" VerticalAlignment="Top">
+                <Border x:Name="LiveBadgeTop" DockPanel.Dock="Right" Background="{StaticResource PcLive}"
+                        CornerRadius="4" Padding="8,3" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock Text="LIVE" Foreground="White" FontWeight="Bold" FontSize="12" />
+                </Border>
+                <StackPanel>
+                    <TextBlock x:Name="TitlePrimaryText" Foreground="{StaticResource PcText}"
+                               FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TitleSecondaryText" Foreground="{StaticResource PcTextMuted}"
+                               FontSize="13" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Bottom Scrim + Dock -->
+        <Border Grid.Row="2" VerticalAlignment="Bottom" Height="170">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+                    <GradientStop Color="#EB04070B" Offset="0" />
+                    <GradientStop Color="#8C04070B" Offset="0.55" />
+                    <GradientStop Color="#0004070B" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+
+            <StackPanel VerticalAlignment="Bottom" Margin="28,0,28,22">
+                <!-- Timeline Row -->
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock x:Name="ElapsedText" Grid.Column="0" Text="00:00"
+                               Foreground="{StaticResource PcText}" FontFamily="Consolas" FontSize="13"
+                               VerticalAlignment="Center" Margin="0,0,12,0" />
+
+                    <Slider x:Name="SeekSlider" Grid.Column="1" Style="{StaticResource OsdSlider}"
+                            Minimum="0" Maximum="100" Value="0"
+                            PreviewMouseLeftButtonUp="SeekSlider_PreviewMouseLeftButtonUp"
+                            ValueChanged="SeekSlider_ValueChanged" />
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <TextBlock x:Name="RemainingText" Text="--:--"
+                                   Foreground="{StaticResource PcTextMuted}" FontFamily="Consolas" FontSize="13"
+                                   VerticalAlignment="Center" />
+                        <Border x:Name="LiveBadgeTimeline" Background="{StaticResource PcLive}"
+                                CornerRadius="4" Padding="7,2" Visibility="Collapsed">
+                            <TextBlock Text="LIVE" Foreground="White" FontWeight="Bold" FontSize="11" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 3-Column Control Row -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Mute + Inline Volume Slider -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="MuteButton" Style="{StaticResource OsdIconButton}"
+                                Content="🔊" ToolTip="Sesi Kapat / Aç (M)" Click="MuteButton_Click" />
+                        <Slider x:Name="VolumeSlider" Style="{StaticResource OsdSlider}"
+                                Width="88" Margin="4,0,0,0" Minimum="0" Maximum="100" Value="100"
+                                ValueChanged="VolumeSlider_ValueChanged" />
+                    </StackPanel>
+
+                    <!-- Center: -10s · Play/Pause · +10s · Stop -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="RewindButton" Style="{StaticResource OsdIconButton}"
+                                Content="-10" FontSize="12" FontWeight="SemiBold"
+                                ToolTip="10 sn geri (Sol Ok)" Click="RewindButton_Click" Margin="0,0,8,0" />
+                        <Button x:Name="PlayPauseButton" Style="{StaticResource OsdPlayButton}"
+                                Content="⏸" ToolTip="Duraklat / Devam et (Boşluk)" Click="PlayPauseButton_Click" />
+                        <Button x:Name="ForwardButton" Style="{StaticResource OsdIconButton}"
+                                Content="+10" FontSize="12" FontWeight="SemiBold"
+                                ToolTip="10 sn ileri (Sağ Ok)" Click="ForwardButton_Click" Margin="8,0,0,0" />
+                        <Button x:Name="StopButton" Style="{StaticResource OsdIconButton}"
+                                Content="⏹" ToolTip="Durdur" Click="StopButton_Click" Margin="8,0,0,0" />
+                    </StackPanel>
+
+                    <!-- Right: Exit Fullscreen -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="ExitFullscreenButton" Style="{StaticResource OsdIconButton}"
+                                Content="⛶" ToolTip="Tam Ekrandan Çık (Esc / F11)"
+                                Click="ExitFullscreenButton_Click" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

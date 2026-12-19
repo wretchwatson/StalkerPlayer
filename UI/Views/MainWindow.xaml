@@ -1,0 +1,245 @@
+<Window x:Class="StalkerPlayer.UI.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:player="clr-namespace:StalkerPlayer.Player"
+        xmlns:conv="clr-namespace:StalkerPlayer.UI.Converters"
+        Title="StalkerPlayer" Width="1280" Height="820" MinWidth="900" MinHeight="600"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        LocationChanged="Window_BoundsChanged"
+        SizeChanged="Window_BoundsChanged"
+        Closing="Window_Closing">
+    <Window.Resources>
+        <conv:EnumToBooleanConverter x:Key="EnumToBoolean" />
+        <conv:ImageUrlConverter x:Key="ImageUrl" />
+        <BooleanToVisibilityConverter x:Key="BoolVis" />
+    </Window.Resources>
+    <DockPanel>
+        <!-- Ayarlar çubuğu -->
+        <Border x:Name="SettingsBar" DockPanel.Dock="Top" Padding="8" Background="#F3F3F3" BorderBrush="#DDD" BorderThickness="0,0,0,1">
+            <StackPanel>
+                <!-- Kayıtlı Stalker listeleri + Liste adı -->
+                <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                    <TextBlock DockPanel.Dock="Left" Text="Listeler:" VerticalAlignment="Center" Margin="0,0,6,0" FontWeight="SemiBold" />
+                    <ComboBox DockPanel.Dock="Left" Width="260"
+                              ItemsSource="{Binding Portals}"
+                              SelectedItem="{Binding SelectedPortal}"
+                              DisplayMemberPath="DisplayLabel"
+                              ToolTip="Seçtiğin Stalker listesine otomatik bağlanır" />
+                    <Button DockPanel.Dock="Left" Content="+ Yeni" Width="68" Margin="6,0,0,0"
+                            Command="{Binding NewPortalCommand}"
+                            ToolTip="Yeni Stalker listesi ekle" />
+                    <Button DockPanel.Dock="Left" Content="Sil" Width="54" Margin="6,0,12,0"
+                            Command="{Binding DeletePortalCommand}"
+                            ToolTip="Seçili listeyi sil" />
+                    <TextBlock DockPanel.Dock="Left" Text="Liste Adı:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox Text="{Binding PortalName, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Listeye verilecek isim (boşsa sunucu adı kullanılır)" />
+                </DockPanel>
+                <!-- Portal URL + MAC + Bağlan -->
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Content="Kaydet &amp; Bağlan" Width="125" Margin="8,0,0,0"
+                            Command="{Binding ConnectCommand}" IsDefault="True" />
+                    <TextBox DockPanel.Dock="Right" Width="190" Margin="8,0,0,0"
+                             Text="{Binding MacAddress, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Panelde tanımlı MAC adresi (örn. 00:1A:79:...)" />
+                    <TextBlock DockPanel.Dock="Right" Text="MAC:" Margin="8,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock DockPanel.Dock="Left" Text="Portal:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox Text="{Binding PortalUrl, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Portal adresi (örn. http://panel:8080/c veya .../portal.php)" />
+                </DockPanel>
+                <Expander Header="İleri: kullanıcı adı / şifre (panel isterse)" Margin="0,4,0,0">
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <TextBlock Text="Kullanıcı:" VerticalAlignment="Center" />
+                        <TextBox Width="180" Margin="6,0,12,0"
+                                 Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" />
+                        <TextBlock Text="Şifre:" VerticalAlignment="Center" />
+                        <PasswordBox x:Name="PasswordBox" Width="180" Margin="6,0,0,0"
+                                     PasswordChanged="PasswordBox_OnPasswordChanged" />
+                    </StackPanel>
+                </Expander>
+            </StackPanel>
+        </Border>
+
+        <!-- Bölüm sekmeleri: Canlı TV / Filmler / Diziler -->
+        <StackPanel x:Name="SectionTabs" DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,6,8,2">
+            <RadioButton Content="📺 Canlı TV" GroupName="Section" Margin="0,0,16,0" FontSize="14"
+                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Live}" />
+            <RadioButton Content="🍿 Filmler" GroupName="Section" Margin="0,0,16,0" FontSize="14"
+                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Movies}" />
+            <RadioButton Content="🎞️ Diziler" GroupName="Section" Margin="0,0,16,0" FontSize="14"
+                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Series}" />
+            <RadioButton Content="★ Favoriler" GroupName="Section" FontSize="14"
+                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Favorites}" />
+        </StackPanel>
+
+        <!-- Durum satırı -->
+        <TextBlock x:Name="StatusBar" DockPanel.Dock="Bottom" Margin="8,4"
+                   Text="{Binding Status}" TextWrapping="Wrap" Foreground="#333" />
+
+        <!-- Kontrol paneli (video altı): timeline + transport + ses (normal modda da tam işlev) -->
+        <StackPanel x:Name="BottomControls" DockPanel.Dock="Bottom" Margin="8,0,8,4">
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock VerticalAlignment="Center" FontFamily="Consolas" Margin="0,0,8,0"
+                           Text="{Binding ElapsedText}" />
+                <Slider x:Name="NormalSeekSlider" Grid.Column="1" VerticalAlignment="Center"
+                        Minimum="0" Maximum="{Binding SeekMaximum}"
+                        Value="{Binding SeekPosition, Mode=OneWay}"
+                        IsEnabled="{Binding CanSeek}" IsMoveToPointEnabled="True"
+                        PreviewMouseLeftButtonUp="SeekSlider_PreviewMouseLeftButtonUp"
+                        PreviewKeyUp="SeekSlider_PreviewKeyUp" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
+                    <TextBlock VerticalAlignment="Center" FontFamily="Consolas" Foreground="#555"
+                               Text="{Binding RemainingText}" />
+                    <Border Background="#D32F2F" CornerRadius="4" Padding="7,2" Margin="8,0,0,0"
+                            VerticalAlignment="Center"
+                            Visibility="{Binding IsCurrentPlaybackLive, Converter={StaticResource BoolVis}}">
+                        <TextBlock Text="LIVE" Foreground="White" FontWeight="Bold" FontSize="11" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="⛶ Tam Ekran (F11)" Padding="10,4"
+                        Click="FullscreenButton_Click" />
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="-10 sn" Width="64" Command="{Binding SeekBackCommand}"
+                            ToolTip="10 sn geri (Sol Ok)" />
+                    <Button Content="⏯ Duraklat / Devam et" Width="170" Margin="6,0,0,0"
+                            Command="{Binding TogglePauseCommand}" />
+                    <Button Content="+10 sn" Width="64" Margin="6,0,0,0" Command="{Binding SeekForwardCommand}"
+                            ToolTip="10 sn ileri (Sağ Ok)" />
+                    <Button Content="⏹ Durdur" Width="100" Margin="6,0,0,0" Command="{Binding StopCommand}" />
+                    <Button Content="{Binding MuteGlyph}" Width="44" Margin="12,0,0,0"
+                            Command="{Binding ToggleMuteCommand}" ToolTip="Sesi kapat / aç (M)" />
+                    <Slider Width="110" Margin="4,0,0,0" VerticalAlignment="Center"
+                            Minimum="0" Maximum="100" Value="{Binding Volume}"
+                            ToolTip="Ses" />
+                    <TextBlock Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"
+                               Text="{Binding NowPlaying}" />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+
+        <!-- Ana alan: sol kategoriler, sağ video + öğe listesi -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="CategoryColumn" Width="260" />
+                <ColumnDefinition x:Name="MainSplitterColumn" Width="5" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Grid x:Name="CategoryPanel" Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="{Binding SectionTitle}" FontWeight="SemiBold" Margin="8,8,8,4" />
+                <ListBox Grid.Row="1" Margin="8,0,8,8"
+                         ItemsSource="{Binding Categories}"
+                         SelectedItem="{Binding SelectedCategory}"
+                         DisplayMemberPath="Title" />
+            </Grid>
+
+            <GridSplitter x:Name="MainSplitter" Grid.Column="1" HorizontalAlignment="Stretch" />
+
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" MinHeight="240" />
+                    <RowDefinition x:Name="VideoSplitterRow" Height="5" />
+                    <RowDefinition x:Name="SeriesRow" Height="Auto" />
+                    <RowDefinition x:Name="CatalogRow" Height="300" />
+                </Grid.RowDefinitions>
+
+                <!-- Video: native HWND (airspace — üstüne XAML konamaz) -->
+                <Border Grid.Row="0" Background="Black">
+                    <player:MpvHost x:Name="VideoHost" />
+                </Border>
+
+                <GridSplitter x:Name="VideoSplitter" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+                <!-- Dizi detayı: sezonlar + bölümler (yalnız Diziler bölümünde görünür) -->
+                <Border x:Name="SeriesPanel" Grid.Row="2" Margin="8,6,8,0" Height="175"
+                        Visibility="{Binding IsSeriesSection, Converter={StaticResource BoolVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="240" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Sezonlar" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ListBox Grid.Row="1" ItemsSource="{Binding Seasons}"
+                                     SelectedItem="{Binding SelectedSeason}"
+                                     DisplayMemberPath="Name" />
+                        </Grid>
+                        <Grid Grid.Column="2">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Bölümler (oynatmak için çift tıkla)" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ListBox Grid.Row="1" ItemsSource="{Binding Episodes}"
+                                     SelectedItem="{Binding SelectedEpisode}"
+                                     DisplayMemberPath="Name"
+                                     MouseDoubleClick="EpisodeList_OnMouseDoubleClick" />
+                        </Grid>
+                    </Grid>
+                </Border>
+
+                <Grid x:Name="CatalogPanel" Grid.Row="3">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <DockPanel Margin="8,6,8,4">
+                        <Button DockPanel.Dock="Right" Content="Daha Fazla Yükle" Width="130"
+                                Command="{Binding LoadMoreCommand}" />
+                        <Button DockPanel.Dock="Right" Width="150" Margin="0,0,8,0"
+                                Content="{Binding FavoriteButtonText}"
+                                Command="{Binding ToggleFavoriteCommand}" />
+                        <TextBlock Text="{Binding SearchHint}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBox Text="{Binding ItemFilter, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+                    <ListView Grid.Row="1" Margin="8,0,8,8"
+                              ItemsSource="{Binding ItemsView}"
+                              SelectedItem="{Binding SelectedItem}"
+                              MouseDoubleClick="ItemList_OnMouseDoubleClick">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="" Width="74">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <!-- Uniform: kırpma yok. Geniş kanal logosu da dikey film posteri de tam sığar. -->
+                                            <Image Source="{Binding ImageUrl, Converter={StaticResource ImageUrl}}" Height="36" Width="66"
+                                                   Stretch="Uniform" />
+                                        </DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn Header="Ad" Width="460" DisplayMemberBinding="{Binding Name}" />
+                                <GridViewColumn Header="Yıl" Width="60" DisplayMemberBinding="{Binding Year}" />
+                                <GridViewColumn Header="Puan" Width="60" DisplayMemberBinding="{Binding Rating}" />
+                                <GridViewColumn Header="No" Width="70" DisplayMemberBinding="{Binding Number}" />
+                                <GridViewColumn Header="Kaldığın" Width="80" DisplayMemberBinding="{Binding ResumeText}" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                    <TextBlock Grid.Row="2" Margin="8,0,8,4" TextWrapping="Wrap" MaxHeight="84"
+                               TextTrimming="CharacterEllipsis" Foreground="#444"
+                               Text="{Binding SelectedItemDetails}" />
+                    <TextBlock Grid.Row="3" Margin="8,0,8,6" Foreground="#666"
+                               Text="Oynatmak için öğeye çift tıkla." />
+                </Grid>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>
