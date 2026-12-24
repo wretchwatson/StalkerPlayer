@@ -52,3 +52,29 @@ public sealed record CatalogItem
 }
 
 public sealed record CatalogPage(IReadOnlyList<CatalogItem> Items, int TotalItems, int Page, bool HasKnownTotal = true);
+
+/// <summary>EPG programı (get_epg_info toplu ve get_short_epg kısa biçimlerinden ortak).</summary>
+public sealed record EpgProgram(
+    string Title,
+    string Description,
+    string StartText,
+    string EndText,
+    long StartTimestamp,
+    long StopTimestamp)
+{
+    public bool IsAiringAt(DateTimeOffset now) =>
+        StartTimestamp > 0 && StopTimestamp > 0 &&
+        now.ToUnixTimeSeconds() >= StartTimestamp && now.ToUnixTimeSeconds() < StopTimestamp;
+
+    /// <summary>"20:00–21:30 Başlık" tek satırı (saat StartText'ten; bozuksa ham metin).</summary>
+    public string FormatLine()
+    {
+        static string Clock(string text) =>
+            text.Length >= 16 && text[10] == ' ' ? text[11..16] : text;
+        var range = string.IsNullOrEmpty(EndText) ? Clock(StartText) : $"{Clock(StartText)}–{Clock(EndText)}";
+        return string.IsNullOrEmpty(range) ? Title : $"{range}  {Title}";
+    }
+
+    /// <summary>Tarih gruplama başlığı için gün (yyyy-MM-dd); bilinmiyorsa boş.</summary>
+    public string DayText => StartText.Length >= 10 ? StartText[..10] : string.Empty;
+}

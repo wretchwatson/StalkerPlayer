@@ -23,6 +23,18 @@ public sealed partial class StalkerClient
         "unauthorized", "not authorized", "access denied", "invalid session",
     ];
 
+    /// <summary>
+    /// Düz metin gövdenin TÜMÜ auth-failure ifadesi mi? IPTVnator dersleri: bu ifadeler
+    /// bare phrase olarak gelir; alt-dizgi kuralı "Access denied" içeren proxy/WAF
+    /// sayfalarını da auth sanıp yanlış sınıflandırır. O yüzden tam-gövde eşleşmesi.
+    /// (Yapısal `js.error`/`js.msg` alanlarında daha geniş alt-dizgi kuralı korunur.)</summary>
+    internal static bool IsWholeBodyAuthFailure(string text)
+    {
+        var t = (text ?? string.Empty).Trim().TrimEnd('.').Trim();
+        return t.Length > 0 &&
+               AuthFailurePhrases.Any(p => string.Equals(t, p, StringComparison.OrdinalIgnoreCase));
+    }
+
     private readonly HttpClient _http;
     private readonly PortalConfig _config;
     private readonly Action<string>? _log;
@@ -37,6 +49,16 @@ public sealed partial class StalkerClient
     public PortalConfig Config => _config;
     public string? Token { get; private set; }
     public bool IsAuthenticated => !string.IsNullOrEmpty(Token);
+
+    /// <summary>Keşifle belirlenmiş mod (bkz. PortalMode).</summary>
+    public PortalMode Mode => _config.Mode;
+    public bool IsSimplePortal => Mode == PortalMode.Simple;
+
+    /// <summary>get_profile'daki `watchdog_timeout` (sn); bilinmiyorsa 120, 30–3600 aralığına kısılır.</summary>
+    public int WatchdogTimeoutSeconds { get; private set; } = 120;
+
+    /// <summary>get_profile'daki `timeslot` — ilk periyodik ping'in gecikme kayması (sn).</summary>
+    public int WatchdogTimeslotSeconds { get; private set; }
 
     internal void Log(string message) => _log?.Invoke(Redact(message));
 
@@ -114,6 +136,12 @@ public sealed partial class StalkerClient
 
         var js = await SendAsync(p, ct);
 
+        // Watchdog temposu profilde ilan edilir (yoksa 120 sn varsayılanı kalır).
+        if (GetInt(js, "watchdog_timeout") is { } wd && wd > 0)
+            WatchdogTimeoutSeconds = Math.Clamp(wd, 30, 3600);
+        if (GetInt(js, "timeslot") is { } ts && ts >= 0)
+            WatchdogTimeslotSeconds = ts;
+
         // status: 1 = bloklu, 2 = login gerekli, yoksa/0 = OK (paneller tutarsız)
         var status = GetInt(js, "status");
         if (status == 1)
@@ -149,9 +177,13 @@ public sealed partial class StalkerClient
         return GetRawBool(js);
     }
 
-    /// <summary>handshake + get_profile (gerekirse do_auth dahil).</summary>
+    /// <summary>handshake + get_profile (gerekirse do_auth dahil).
+    /// Simple portallarda auth yaşam döngüsü yoktur: hiçbir şey yapmadan döner.</summary>
     public async Task AuthenticateAsync(CancellationToken ct = default)
     {
+        if (IsSimplePortal)
+            return;
+
         Token = null;
         try
         {
@@ -216,7 +248,17 @@ public sealed partial class StalkerClient
         if (root.ValueKind == JsonValueKind.Object &&
             root.TryGetProperty("js", out var js))
         {
-            if (js.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            if (js.ValueKind == JsonValueKind.Object)
+            {
+                // Bazı paneller hatayı {js:{error|msg:"Invalid token..."}} zarfıyla verir;
+                // yapılandırılmış alan bilinçli doldurulur, geniş ifade kümesi burada geçerli.
+                var structured = GetString(js, "error", "msg");
+                if (structured is not null &&
+                    AuthFailurePhrases.Any(ph => structured.Contains(ph, StringComparison.OrdinalIgnoreCase)))
+                    throw new StalkerAuthException("Portal auth hatası döndürdü: " + Redact(Truncate(structured, 120)));
+                return js;
+            }
+            if (js.ValueKind == JsonValueKind.Array)
                 return js;
 
             if (js.ValueKind == JsonValueKind.String)
@@ -230,7 +272,10 @@ public sealed partial class StalkerClient
         return root;
     }
 
-    private async Task<string> SendTextAsync(Dictionary<string, string> parameters, CancellationToken ct)
+    /// <summary>Ham taşıma: isteği gönderir, (HTTP durumu, gövde) döner; sınıflandırma yapmaz.
+    /// Keşif probu ve watchdog ping'i gibi gövdesi serbest uçlar bunu kullanır.</summary>
+    internal async Task<(int Status, string Text, Uri? FinalUri)> SendRawTextAsync(
+        Dictionary<string, string> parameters, CancellationToken ct)
     {
         var query = BuildQuery(parameters);
         var separator = _config.EndpointUri.Query.Length > 0 ? "&" : "?";
@@ -250,12 +295,18 @@ public sealed partial class StalkerClient
 
         using var response = await _http.SendAsync(request, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
+        return ((int)response.StatusCode, text, response.RequestMessage?.RequestUri);
+    }
 
-        if (!response.IsSuccessStatusCode)
+    private async Task<string> SendTextAsync(Dictionary<string, string> parameters, CancellationToken ct)
+    {
+        var (status, text, _) = await SendRawTextAsync(parameters, ct);
+
+        if (status is < 200 or > 299)
         {
-            if ((int)response.StatusCode is 401 or 403)
-                throw new StalkerAuthException($"HTTP {(int)response.StatusCode} (kimlik doğrulama gerekli/reddedildi).");
-            throw new StalkerPortalException($"HTTP {(int)response.StatusCode}: {Redact(Truncate(text, 200))}");
+            if (status is 401 or 403)
+                throw new StalkerAuthException($"HTTP {status} (kimlik doğrulama gerekli/reddedildi).");
+            throw new StalkerPortalException($"HTTP {status}: {Redact(Truncate(text, 200))}");
         }
 
         var trimmed = text.Trim();
@@ -265,8 +316,7 @@ public sealed partial class StalkerClient
                         trimmed.Equals("false", StringComparison.OrdinalIgnoreCase);
         if (!looksJson)
         {
-            var lower = trimmed.ToLowerInvariant();
-            if (AuthFailurePhrases.Any(ph => lower.Contains(ph, StringComparison.Ordinal)) || trimmed.Length == 0)
+            if (IsWholeBodyAuthFailure(trimmed) || trimmed.Length == 0)
                 throw new StalkerAuthException("Portal metin gövde döndürdü (auth failure): " + Redact(Truncate(trimmed, 120)));
             throw new StalkerPortalException("Beklenmeyen metin yanıtı: " + Redact(Truncate(trimmed, 200)));
         }

@@ -11,12 +11,14 @@ internal static partial class MpvNative
 {
     private const string Dll = "libmpv-2.dll";
 
-    // mpv_format (client.h'dan doğrulandı: DOUBLE=5, FLAG=3)
+    // mpv_format (client.h'dan doğrulandı: STRING=1, FLAG=3, INT64=4, DOUBLE=5, NODE=6, NODE_ARRAY=7)
     public const int FormatNone = 0;
     public const int FormatString = 1;
+    public const int FormatFlag = 3;
     public const int FormatInt64 = 4;
     public const int FormatDouble = 5;
-    public const int FormatFlag = 3;
+    public const int FormatNode = 6;
+    public const int FormatNodeArray = 7;
 
     // mpv_event_id (client.h)
     public const int EventNone = 0;
@@ -89,8 +91,33 @@ internal static partial class MpvNative
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void WakeUp(IntPtr handle);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MpvNode
+    {
+        public IntPtr Value; // union: char* / mpv_node_list*
+        public int Format;
+        private int _padding;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MpvNodeList
+    {
+        public int Num;
+        private int _padding;
+        public IntPtr Values; // mpv_node*
+        public IntPtr Keys;   // char** (NODE_ARRAY için null)
+    }
+
     [DllImport(Dll, EntryPoint = "mpv_command_async", CallingConvention = CallingConvention.Cdecl)]
     private static extern int CommandAsyncRaw(IntPtr handle, ulong replyUserData, IntPtr[] args);
+
+    [LibraryImport(Dll, EntryPoint = "mpv_set_option", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial int SetOptionRaw(IntPtr handle, string name, int format, ref MpvNode data);
+
+    [LibraryImport(Dll, EntryPoint = "mpv_set_property", StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial int SetPropertyRaw(IntPtr handle, string name, int format, ref MpvNode data);
 
     [DllImport(Dll, EntryPoint = "mpv_free", CallingConvention = CallingConvention.Cdecl)]
     private static extern void FreeRaw(IntPtr ptr);
@@ -120,6 +147,53 @@ internal static partial class MpvNative
         {
             for (var i = 0; i < args.Length; i++)
                 Marshal.FreeCoTaskMem(pointers[i]);
+        }
+    }
+
+    /// <summary>
+    /// String list option/property'lerini (örn. http-header-fields) MPV_FORMAT_NODE_ARRAY ile
+    /// gönderir; değer içindeki virgüller (örn. MAG250 User-Agent) bölünmeden korunur.
+    /// </summary>
+    public static int SetOptionStringList(IntPtr handle, string name, IReadOnlyList<string> items) =>
+        SetStringList(handle, name, items, isProperty: false);
+
+    public static int SetPropertyStringList(IntPtr handle, string name, IReadOnlyList<string> items) =>
+        SetStringList(handle, name, items, isProperty: true);
+
+    private static int SetStringList(IntPtr handle, string name, IReadOnlyList<string> items, bool isProperty)
+    {
+        var count = items.Count;
+        var stringPtrs = new IntPtr[count];
+        var nodeSize = Marshal.SizeOf<MpvNode>();
+        var nodesPtr = count > 0 ? Marshal.AllocCoTaskMem(nodeSize * count) : IntPtr.Zero;
+        var listPtr = Marshal.AllocCoTaskMem(Marshal.SizeOf<MpvNodeList>());
+        try
+        {
+            for (var i = 0; i < count; i++)
+            {
+                stringPtrs[i] = Marshal.StringToCoTaskMemUTF8(items[i]);
+                var itemNode = new MpvNode { Value = stringPtrs[i], Format = FormatString };
+                Marshal.StructureToPtr(itemNode, IntPtr.Add(nodesPtr, i * nodeSize), false);
+            }
+
+            var nodeList = new MpvNodeList { Num = count, Values = nodesPtr, Keys = IntPtr.Zero };
+            Marshal.StructureToPtr(nodeList, listPtr, false);
+
+            var rootNode = new MpvNode { Value = listPtr, Format = FormatNodeArray };
+            return isProperty
+                ? SetPropertyRaw(handle, name, FormatNode, ref rootNode)
+                : SetOptionRaw(handle, name, FormatNode, ref rootNode);
+        }
+        finally
+        {
+            for (var i = 0; i < count; i++)
+            {
+                if (stringPtrs[i] != IntPtr.Zero)
+                    Marshal.FreeCoTaskMem(stringPtrs[i]);
+            }
+            if (nodesPtr != IntPtr.Zero)
+                Marshal.FreeCoTaskMem(nodesPtr);
+            Marshal.FreeCoTaskMem(listPtr);
         }
     }
 

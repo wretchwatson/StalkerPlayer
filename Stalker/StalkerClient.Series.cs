@@ -101,6 +101,7 @@ public sealed partial class StalkerClient
             }
 
             var episodeIds = seriesArray.EnumerateArray()
+                .Where(e => e.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
                 .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString() : e.GetRawText())
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .Select(s => s!.Trim())

@@ -14,9 +14,19 @@ internal sealed class FakePortal : HttpMessageHandler
     public bool RequireDoAuth { get; init; }
     public bool VodSeriesMode { get; init; }
     public bool OmitTotalItems { get; init; }
+    /// <summary>`/portal.php` tüm isteklerde 404 (keşif server/load.php'ye geçmeli).</summary>
+    public bool PortalPhpAbsent { get; init; }
+    /// <summary>`/server/load.php` token'sız get_genres'e düz metin auth-failure döner.</summary>
+    public bool ServerLoadPhpRequiresAuth { get; init; }
+    /// <summary>`/portal.php` get_genres'e "Access denied" içeren uzun HTML döner (WAF/proxy).</summary>
+    public bool WafOnPortalPhp { get; init; }
+    /// <summary>Toplu EPG yalnız gelecek programları içerir (kısa EPG birleşimi tetiklenir).</summary>
+    public bool BulkEpgFutureOnly { get; init; }
 
     public string? LastCreateLinkType;
     public string? LastCreateLinkSeries;
+    public string? LastSearchTerm;
+    public List<string> WatchdogInits { get; } = [];
 
     public int GenresCalls;
     public int HandshakeCalls;
@@ -46,6 +56,38 @@ internal sealed class FakePortal : HttpMessageHandler
             LastCreateLinkSeries = query["series"];
         }
 
+        var path = request.RequestUri!.AbsolutePath;
+        if (PortalPhpAbsent && path.EndsWith("/portal.php", StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new StringContent("Not Found", Encoding.UTF8, "text/plain"),
+            });
+        }
+        if (WafOnPortalPhp && path.EndsWith("/portal.php", StringComparison.OrdinalIgnoreCase) && action == "get_genres")
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "<html><head><title>Blocked</title></head><body>Access denied by proxy policy for this destination.</body></html>",
+                    Encoding.UTF8, "text/html"),
+            });
+        }
+        if (ServerLoadPhpRequiresAuth && path.EndsWith("/server/load.php", StringComparison.OrdinalIgnoreCase) &&
+            action == "get_genres" && request.Headers.Authorization is null)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("Authorization failed.", Encoding.UTF8, "text/plain"),
+            });
+        }
+
+        if (action == "get_events")
+            WatchdogInits.Add(query["init"] ?? string.Empty);
+        // Yalnız arama istekleri kaydeder: watchdog ping'i gibi eşzamanlı istekler ezmesin.
+        if (query["search"] is not null)
+            LastSearchTerm = query["search"];
+
         var body = action switch
         {
             "handshake" => Handshake(),
@@ -53,9 +95,12 @@ internal sealed class FakePortal : HttpMessageHandler
             "do_auth" => DoAuth(),
             "get_genres" => Genres(),
             "get_categories" => """{"js":[{"id":"11","title":"Aksiyon"},{"id":"12","title":"Komedi"}]}""",
-            "get_ordered_list" => OrderedList(type, query["p"], query["movie_id"], query["season_id"]),
+            "get_ordered_list" => OrderedList(type, query["p"], query["movie_id"], query["season_id"], query["search"]),
             "create_link" => CreateLink(query["cmd"]),
             "get_short_epg" => """{"js":[{"time":"20:00","name":"Ana Haber"},{"time":"21:00","name":"Dizi Saati"}]}""",
+            "get_epg_info" => BulkEpg(),
+            "get_all_channels" => """{"js":{"data":[{"id":"1","name":"Kanal Bir","cmd":"ffrt http://stream.example.test/live/1.ts","tv_genre_id":"5","logo":"/logos/kanal1.png"},{"id":"1","name":"Kanal Bir","cmd":"ffrt http://stream.example.test/live/1.ts","tv_genre_id":"5"},{"id":"2","name":"Kanal İki","cmd":"ffrt3 http://stream.example.test/live/2.m3u8","tv_genre_id":"5"},{"id":"3","name":"Kanal Üç","cmd":"ffrt http://stream.example.test/live/3.ts","tv_genre_id":"9"}]}}""",
+            "get_events" => """{"js":{"events":[]}}""",
             _ => """{"js":{}}""",
         };
 
@@ -75,7 +120,7 @@ internal sealed class FakePortal : HttpMessageHandler
     {
         if (RequireDoAuth && authSecondStep != "1")
             return """{"js":{"status":2}}""";
-        return """{"js":{"status":0,"name":"Sahte Profil"}}""";
+        return """{"js":{"status":0,"name":"Sahte Profil","watchdog_timeout":60,"timeslot":5}}""";
     }
 
     private string DoAuth()
@@ -92,8 +137,58 @@ internal sealed class FakePortal : HttpMessageHandler
         return """{"js":[{"id":"5","title":"Haber"},{"id":9,"name":"Spor"}]}""";
     }
 
-    private string OrderedList(string type, string? page, string? movieId, string? seasonId)
+    private string BulkEpg()
     {
+        var now = DateTimeOffset.UtcNow;
+        var t1 = BulkEpgFutureOnly ? now.AddHours(2) : now.AddHours(-1);
+        var t2 = BulkEpgFutureOnly ? now.AddHours(3) : now.AddHours(1);
+        static string Fmt(DateTimeOffset t) => t.ToString("yyyy-MM-dd HH:mm:ss");
+        var payload = new
+        {
+            js = new
+            {
+                data = new Dictionary<string, object[]>
+                {
+                    ["1"] =
+                    [
+                        new
+                        {
+                            id = "1", ch_id = "1", name = "Toplu Bir", descr = "Toplu açıklama",
+                            time = Fmt(t1), time_to = Fmt(t2),
+                            start_timestamp = t1.ToUnixTimeSeconds().ToString(),
+                            stop_timestamp = t2.ToUnixTimeSeconds().ToString(),
+                        },
+                        new
+                        {
+                            id = "2", ch_id = "1", name = "Toplu İki", descr = "",
+                            time = Fmt(t2), time_to = Fmt(t2.AddHours(1)),
+                            start_timestamp = t2.ToUnixTimeSeconds().ToString(),
+                            stop_timestamp = (t2.ToUnixTimeSeconds() + 3600).ToString(),
+                        },
+                    ],
+                },
+            },
+        };
+        return System.Text.Json.JsonSerializer.Serialize(payload);
+    }
+
+    private string OrderedList(string type, string? page, string? movieId, string? seasonId, string? search = null)
+    {
+        if (search is not null)
+        {
+            var s = search.ToLowerInvariant();
+            return type switch
+            {
+                "vod" => s.Contains("arama")
+                    ? """{"js":{"total_items":1,"data":[{"id":"201","name":"Arama Filmi","cmd":"ffmpeg /media/arama.mp4","category_id":"11"}]}}"""
+                    : """{"js":{"total_items":0,"data":[]}}""",
+                "itv" => s.Contains("bir")
+                    ? """{"js":{"total_items":1,"data":[{"id":"1","name":"Kanal Bir","cmd":"ffrt http://stream.example.test/live/1.ts","tv_genre_id":"5"}]}}"""
+                    : """{"js":{"total_items":0,"data":[]}}""",
+                _ => """{"js":{"total_items":0,"data":[]}}""",
+            };
+        }
+
         // VOD-dizisi bölümleri: movie_id=video_id + season_id
         if (seasonId is not null)
         {

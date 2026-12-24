@@ -37,6 +37,11 @@ public partial class MainWindow : Window
 
         _viewModel = new MainWindowViewModel(_mpv);
         DataContext = _viewModel;
+        _viewModel.PinPromptRequested = (title, prompt) =>
+        {
+            var dialog = new PinDialog(title, prompt) { Owner = this };
+            return dialog.ShowDialog() == true ? dialog.Pin : null;
+        };
         SyncPasswordBox();
         _viewModel.PropertyChanged += (_, args) =>
         {

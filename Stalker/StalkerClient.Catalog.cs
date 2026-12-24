@@ -32,9 +32,10 @@ public sealed partial class StalkerClient
         return result;
     }
 
-    /// <summary>Tek sayfa içerik listesi (`p` 1'den başlar).</summary>
+    /// <summary>Tek sayfa içerik listesi (`p` 1'den başlar).
+    /// `search` verilirse panelin kendi araması çalışır (IPTVnator da aynı parametreyi kullanır).</summary>
     public async Task<CatalogPage> GetOrderedListPageAsync(
-        StalkerContentType type, string? categoryId, int page, CancellationToken ct = default)
+        StalkerContentType type, string? categoryId, int page, CancellationToken ct = default, string? search = null)
     {
         var p = new Dictionary<string, string>
         {
@@ -43,6 +44,8 @@ public sealed partial class StalkerClient
             ["sortby"] = "title",
             ["p"] = page.ToString(),
         };
+        if (!string.IsNullOrWhiteSpace(search))
+            p["search"] = search.Trim();
         // Canlıda parametre adı `genre`, film/dizide `category`; boş = hepsi.
         p[type == StalkerContentType.Live ? "genre" : "category"] = categoryId ?? string.Empty;
 
@@ -54,21 +57,6 @@ public sealed partial class StalkerClient
         var items = data.Select(el => MapItem(type, el)).ToList();
         Log($"{type} sayfa {page}: {items.Count}/{total} öğe");
         return new CatalogPage(items, total, page, totalOpt.HasValue);
-    }
-
-    /// <summary>Tüm sayfaları dolaşır (büyük kataloglarda tavan korumasıyla).</summary>
-    public async Task<IReadOnlyList<CatalogItem>> GetAllItemsAsync(
-        StalkerContentType type, string? categoryId, CancellationToken ct = default, int maxPages = 500)
-    {
-        var all = new List<CatalogItem>();
-        for (var page = 1; page <= maxPages; page++)
-        {
-            var result = await GetOrderedListPageAsync(type, categoryId, page, ct);
-            all.AddRange(result.Items);
-            if (result.Items.Count == 0 || (result.HasKnownTotal && all.Count >= result.TotalItems))
-                break;
-        }
-        return all;
     }
 
     /// <summary>
@@ -107,30 +95,113 @@ public sealed partial class StalkerClient
         $"Referer: {_config.Origin}/",
     ];
 
-    /// <summary>Canlı kanal için kısa EPG (şimdi/sonraki).</summary>
-    public async Task<IReadOnlyList<(string Time, string Name)>> GetShortEpgAsync(
-        string channelId, CancellationToken ct = default)
+    /// <summary>
+    /// Ministra'nın tek yanıtlık tam kanal listesi (`type=itv&action=get_all_channels`).
+    /// Desteklemeyen panellerde boş/hata döner; çağıran sayfalama taramasına düşer.
+    /// </summary>
+    public async Task<IReadOnlyList<CatalogItem>> GetAllChannelsAsync(CancellationToken ct = default)
+    {
+        var p = new Dictionary<string, string>
+        {
+            ["type"] = "itv",
+            ["action"] = "get_all_channels",
+        };
+
+        var js = await SendAsync(p, ct);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<CatalogItem>();
+        foreach (var el in ExtractArray(js))
+        {
+            var item = MapItem(StalkerContentType.Live, el);
+            if (item.Id.Length > 0 && seen.Add(item.Id))
+                result.Add(item);
+        }
+        Log($"get_all_channels: {result.Count} kanal");
+        return result;
+    }
+
+    private static EpgProgram MapEpg(JsonElement el)
+    {
+        var startTs = long.TryParse(GetString(el, "start_timestamp"), out var s) ? s : 0;
+        var stopTs = long.TryParse(GetString(el, "stop_timestamp"), out var e) ? e : 0;
+        if (stopTs == 0 && startTs > 0 && long.TryParse(GetString(el, "duration"), out var dur) && dur > 0)
+            stopTs = startTs + dur;
+
+        return new EpgProgram(
+            Title: Clean(GetString(el, "name", "title")),
+            Description: Clean(GetString(el, "descr", "description")),
+            StartText: GetString(el, "time", "start") ?? string.Empty,
+            EndText: GetString(el, "time_to", "end", "stop") ?? string.Empty,
+            StartTimestamp: startTs,
+            StopTimestamp: stopTs);
+    }
+
+    /// <summary>
+    /// Toplu EPG: `get_epg_info&period=168` — `js.data` kanal id → program listesi.
+    /// Dizi biçiminde yanıt veren zayıf panellerde boş sözlük döner (kısa EPG'ye düşülür).
+    /// Hatalar yutulur (EPG opsiyonel); auth hatası oturum yenilemesi için fırlatılır.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, IReadOnlyList<EpgProgram>>> GetBulkEpgAsync(
+        int periodHours = 168, CancellationToken ct = default)
+    {
+        var p = new Dictionary<string, string>
+        {
+            ["type"] = "itv",
+            ["action"] = "get_epg_info",
+            ["period"] = periodHours.ToString(),
+        };
+
+        try
+        {
+            var js = await SendAsync(p, ct);
+            var result = new Dictionary<string, IReadOnlyList<EpgProgram>>(StringComparer.Ordinal);
+            if (js.ValueKind != JsonValueKind.Object ||
+                !js.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                return result;
+
+            foreach (var channel in data.EnumerateObject())
+            {
+                if (channel.Value.ValueKind != JsonValueKind.Array)
+                    continue;
+                var programs = channel.Value.EnumerateArray()
+                    .Select(MapEpg)
+                    .Where(pr => pr.Title.Length > 0)
+                    .OrderBy(pr => pr.StartTimestamp)
+                    .ThenBy(pr => pr.StartText, StringComparer.Ordinal)
+                    .ToList();
+                if (programs.Count > 0)
+                    result[channel.Name] = programs;
+            }
+            Log($"get_epg_info: {result.Count} kanalın rehberi");
+            return result;
+        }
+        catch (Exception ex) when (ex is not StalkerAuthException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            Log("get_epg_info hata (yoksayıldı): " + ex.Message);
+            return new Dictionary<string, IReadOnlyList<EpgProgram>>();
+        }
+    }
+
+    /// <summary>Kanal için kısa EPG (şimdi/sonraki, `size` program).</summary>
+    public async Task<IReadOnlyList<EpgProgram>> GetShortEpgAsync(
+        string channelId, int size = 10, CancellationToken ct = default)
     {
         var p = new Dictionary<string, string>
         {
             ["type"] = "itv",
             ["action"] = "get_short_epg",
             ["ch_id"] = channelId,
+            ["size"] = size.ToString(),
         };
 
         // Bazı paneller bu ucu sevmez; hata durumunda boş liste dön (EPG opsiyonel).
         try
         {
             var js = await SendAsync(p, ct);
-            var result = new List<(string, string)>();
-            foreach (var el in ExtractArray(js))
-            {
-                var time = GetString(el, "time", "t_time") ?? string.Empty;
-                var name = GetString(el, "name", "title") ?? string.Empty;
-                if (name.Length > 0)
-                    result.Add((time, name));
-            }
-            return result;
+            return ExtractArray(js)
+                .Select(MapEpg)
+                .Where(pr => pr.Title.Length > 0)
+                .ToList();
         }
         catch (Exception ex) when (ex is not StalkerAuthException && !(ex is OperationCanceledException && ct.IsCancellationRequested))
         {

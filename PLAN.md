@@ -151,6 +151,35 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
   (WatchStore favori/resume + EPG testleri dahil), GUI açılışı doğrulandı.
 - **Kalan:** kullanıcının canlı testi (favori ekle/çıkar, filmde yarıda kesip kaldığın yer).
 
+### Aşama 6 — IPTVnator paritesi: keşif, watchdog, arama/senkron, tam EPG, ebeveyn kilidi ✅ (24 Ara 2026)
+- **Portal keşfi + modları** (`Core/PortalMode`, `PortalDiscoveryService`): adaylar
+  `portal.php → server/load.php → stalker_portal/server/load.php` sırayla yoklanır;
+  token'sız veri = Simple, çıpalanmış auth-failure + handshake doğrulaması = Full.
+  Mod + çözülmüş endpoint profil kaydında saklanır; kanonik adres çevrimdışıyken hata,
+  panel adresi simple yedeğiyle kaydedilir. Bağlantıda auth hatası olursa bir kez
+  yeniden keşif (lazy repair). Düz metin auth-failure artık tam-gövde eşleşmesiyle
+  sınıflandırılır (WAF/proxy alt-dizgi tuzaklarına karşı, IPTVnator dersi).
+- **Watchdog** (`StalkerSession`): full portalda `init=1` ping + `watchdog_timeout`
+  temposu (profilde ilan edilen, 30–3600 sn kısılır; ilk gecikme `timeslot`), hatalar
+  ölümcül değil, auth hatasında oturum yenilemesi.
+- **Arama + tam katalog senkronu**: arama önce yerel kopyaya (tamamlanmış senkron
+  varsa), yoksa portal-side `search=` parametresine gider (350 ms debounce).
+  `CatalogSyncService` sayfa sayfa, tek istek + uyumlu bekleme (200–900 ms+jitter) ile
+  çeker; sayfa + konum tek transaction; yarıda kalan kaldığı sayfadan devam eder.
+  Canlıda önce `get_all_channels`. Yerel arama: her sözcük adda geçmeli.
+- **Tam EPG**: `get_epg_info&period=168` toplu rehber oturum başına bir kez çekilir;
+  "şu an oynayan" yoksa `get_short_epg` ile birleştirilir; gün başlıklarıyla listelenir.
+- **Ebeveyn kilidi**: PBKDF2 PIN (4–8 rakam), kategori bazlı kilitler portal başına
+  SQLite'da; aktifken kategoriler/öğeler/favoriler/yerel arama sonuçları gizlenir,
+  tek iz "N kategori kilitli — PIN gir" satırı. Her açılışta ve 15 dk hareketsizlikte
+  kilitlenir; kapatma/değiştirme mevcut PIN olmadan yapılamaz; 5 yanlış PIN = 30 sn bekleme.
+- **ViewModel bölündü**: `MainWindowViewModel` (905 satır) → çekirdek + `.Portals` /
+  `.Catalog` / `.Playback` / `.ParentalLock` partial dosyaları (davranış korundu).
+- Doğrulama: build 0 hata/uyarı, fixture **72/72 PASS** (44 eski + 28 yeni: keşif
+  simple/full/WAF/yedek/kanonik, simple oturum, watchdog init ping, toplu EPG +
+  birleşim, get_all_channels, portal/yerel arama, senkron durumu, PIN, kilit dışlama,
+  mod kalıcılığı), GUI açılışı ekran görüntüsüyle, `--autoplay` spike regresyonu canlı.
+
 ## 6. Bilinen Riskler / Karar Noktaları
 
 - **Airspace:** Native child pencere XAML'ın hep üstünde. Çözüm: kontroller video altı panelde;

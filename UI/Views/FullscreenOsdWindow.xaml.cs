@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using StalkerPlayer.Core;
 using StalkerPlayer.Player;
 
 namespace StalkerPlayer.UI.Views;
@@ -128,12 +129,12 @@ public partial class FullscreenOsdWindow : Window
 
     private void RefreshTimeUi()
     {
-        ElapsedText.Text = FormatClock(_position);
+        ElapsedText.Text = TimeFormat.FormatClock(_position);
 
         if (!_isLive)
         {
             RemainingText.Text = _duration > 0
-                ? "-" + FormatClock(Math.Max(0, _duration - _position))
+                ? "-" + TimeFormat.FormatClock(Math.Max(0, _duration - _position))
                 : "--:--";
         }
 
@@ -154,12 +155,6 @@ public partial class FullscreenOsdWindow : Window
             SeekSlider.Value = _position;
         }
         _suppressSeekValueChanged = false;
-    }
-
-    private static string FormatClock(double seconds)
-    {
-        var ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
-        return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"mm\:ss");
     }
 
     private void ShowOsd(bool keepOpen = false)
@@ -245,8 +240,11 @@ public partial class FullscreenOsdWindow : Window
                 break;
             case Key.Space:
             case Key.K:
-                _mpv.TogglePause();
-                e.Handled = true;
+                if (_mpv.IsInitialized && _mpv.HasFile)
+                {
+                    _mpv.TogglePause();
+                    e.Handled = true;
+                }
                 break;
             case Key.Left when !_isLive:
                 _mpv.SeekRelative(-10);
@@ -355,7 +353,8 @@ public partial class FullscreenOsdWindow : Window
 
     private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
     {
-        _mpv.TogglePause();
+        if (_mpv.IsInitialized && _mpv.HasFile)
+            _mpv.TogglePause();
         ShowOsd();
     }
 

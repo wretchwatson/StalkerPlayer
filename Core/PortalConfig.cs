@@ -3,6 +3,19 @@ using System.Text.RegularExpressions;
 namespace StalkerPlayer.Core;
 
 /// <summary>
+/// Portal modu: gözlemlenen davranışla belirlenir (URL şekliyle değil).
+/// Full = kanonik Ministra (handshake + Bearer token + watchdog gerekir);
+/// Simple = reseller paneli (token'sız `portal.php`, auth yaşam döngüsü yok);
+/// Unknown = henüz keşfedilmemiş (eski kayıtlar) — bağlantıda keşif çalışır.
+/// </summary>
+public enum PortalMode
+{
+    Unknown,
+    Full,
+    Simple,
+}
+
+/// <summary>
 /// Kullanıcının girdiği portal bağlantı bilgisi. MAC kanonik (büyük harf, iki noktalı)
 /// forma çevrilir; endpoint (portal.php) URL'si ve göreli stream yollarını çözmek için
 /// gereken taban yolu buradan türetilir.
@@ -21,6 +34,9 @@ public sealed class PortalConfig
     public string? SerialNumber { get; init; }
     public string TimeZone { get; init; } = "Europe/Istanbul";
 
+    /// <summary>Keşifle belirlenmiş portal modu (bkz. PortalMode).</summary>
+    public PortalMode Mode { get; init; } = PortalMode.Unknown;
+
     public Uri EndpointUri { get; private init; } = null!;
 
     /// <summary>Örn. kurulum "/c" altında ise "/c"; kökte ise "".</summary>
@@ -34,10 +50,28 @@ public sealed class PortalConfig
         string? username = null,
         string? password = null,
         string? serialNumber = null,
-        string timeZone = "Europe/Istanbul")
+        string timeZone = "Europe/Istanbul") =>
+        Build(ResolveEndpoint(portalUrl), portalUrl, macAddress, username, password,
+            serialNumber, timeZone, PortalMode.Unknown);
+
+    /// <summary>Keşif sonucuyla: kesin endpoint + gözlemlenmiş mod ile kurar.
+    /// `portalUrl` kullanıcının girdiği ham adrestir (düzenleme ekranında aynen gösterilir).</summary>
+    public static PortalConfig CreateWithEndpoint(
+        Uri endpoint,
+        string portalUrl,
+        string macAddress,
+        string? username = null,
+        string? password = null,
+        string? serialNumber = null,
+        string timeZone = "Europe/Istanbul",
+        PortalMode mode = PortalMode.Unknown) =>
+        Build(endpoint, portalUrl, macAddress, username, password, serialNumber, timeZone, mode);
+
+    private static PortalConfig Build(
+        Uri endpoint, string portalUrl, string macAddress,
+        string? username, string? password, string? serialNumber, string timeZone, PortalMode mode)
     {
         var mac = NormalizeMac(macAddress);
-        var endpoint = ResolveEndpoint(portalUrl);
         var basePath = Regex.Replace(endpoint.AbsolutePath, @"/[^/]*\.php$", string.Empty, RegexOptions.IgnoreCase);
 
         return new PortalConfig
@@ -48,10 +82,41 @@ public sealed class PortalConfig
             Password = string.IsNullOrEmpty(password) ? null : password,
             SerialNumber = string.IsNullOrWhiteSpace(serialNumber) ? null : serialNumber.Trim(),
             TimeZone = string.IsNullOrWhiteSpace(timeZone) ? "Europe/Istanbul" : timeZone.Trim(),
+            Mode = mode,
             EndpointUri = endpoint,
             BasePath = basePath,
             Origin = endpoint.GetLeftPart(UriPartial.Authority),
         };
+    }
+
+    /// <summary>Aynı kimlikle endpoint/modu değiştirir (keşif/onarma sonucu).</summary>
+    public PortalConfig WithEndpointAndMode(Uri endpoint, PortalMode mode) =>
+        CreateWithEndpoint(endpoint, PortalUrl, MacAddress, Username, Password, SerialNumber, TimeZone, mode);
+
+    /// <summary>
+    /// Keşif adayları, IPTVnator ile aynı sırada: yapıştırılan adres zaten bir `.php`
+    /// endpoint'i ise yalnızca o; değilse portal.php → server/load.php →
+    /// stalker_portal/server/load.php.
+    /// </summary>
+    public static IReadOnlyList<Uri> EndpointCandidates(string portalUrl)
+    {
+        var uri = new Uri(portalUrl.Trim(), UriKind.Absolute);
+        if (uri.AbsolutePath.EndsWith(".php", StringComparison.OrdinalIgnoreCase))
+            return [uri];
+
+        var origin = uri.GetLeftPart(UriPartial.Authority);
+        var basePath = uri.AbsolutePath.TrimEnd('/');
+        Uri Candidate(string suffix) => new(origin + basePath + suffix);
+        return [Candidate("/portal.php"), Candidate("/server/load.php"), Candidate("/stalker_portal/server/load.php")];
+    }
+
+    /// <summary>Kanonik Ministra endpoint'i mi? (`server/load.php` veya `/stalker_portal/` içerir).
+    /// Keşif hiç yanıt alamazsa bu şekilli adresler yedekle kayıt edilmez, hata verilir.</summary>
+    public static bool IsCanonicalEndpoint(Uri endpoint)
+    {
+        var path = endpoint.AbsolutePath;
+        return path.EndsWith("/server/load.php", StringComparison.OrdinalIgnoreCase) ||
+               path.Contains("/stalker_portal/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Kullanıcı girdisini portal.php tam URL'sine çevirir.

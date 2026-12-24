@@ -4,8 +4,9 @@ using StalkerPlayer.Core;
 namespace StalkerPlayer.Stalker;
 
 /// <summary>
-/// Hafif portal yoklaması: yalnızca handshake dener.
-/// Token alınıyorsa portal çevrimiçi sayılır; zaman aşımı/hata = çevrimdışı.
+/// Hafif portal yoklaması. Full/Unknown: handshake dener (token = çevrimiçi).
+/// Simple: token'sız get_genres probu; veri/auth yanıtı = çevrimiçi (handshake yok).
+/// Zaman aşımı/hata = çevrimdışı.
 /// </summary>
 public static class PortalHealthChecker
 {
@@ -21,6 +22,14 @@ public static class PortalHealthChecker
         try
         {
             var client = new StalkerClient(http, config);
+            if (config.Mode == PortalMode.Simple)
+            {
+                var probe = await client.ProbeGenresAsync(ct);
+                return probe.Outcome is PortalProbeOutcome.HasData or PortalProbeOutcome.AuthRequired
+                    ? PortalHealth.Online
+                    : PortalHealth.Offline;
+            }
+
             await client.HandshakeAsync(ct);
             return PortalHealth.Online;
         }

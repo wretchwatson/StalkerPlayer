@@ -14,6 +14,7 @@
         <conv:EnumToBooleanConverter x:Key="EnumToBoolean" />
         <conv:ImageUrlConverter x:Key="ImageUrl" />
         <conv:HealthBrushConverter x:Key="HealthBrush" />
+        <conv:InverseBooleanConverter x:Key="InverseBool" />
         <BooleanToVisibilityConverter x:Key="BoolVis" />
     </Window.Resources>
     <DockPanel>
@@ -78,20 +79,47 @@
                                      PasswordChanged="PasswordBox_OnPasswordChanged" />
                     </StackPanel>
                 </Expander>
+                <Expander Header="Ebeveyn kilidi (kategori PIN kilidi)" Margin="0,2,0,0">
+                    <DockPanel Margin="0,4,0,0">
+                        <TextBlock Text="{Binding LockStateText}" VerticalAlignment="Center" Margin="0,0,8,0"
+                                   Foreground="{DynamicResource TextSecondary}" />
+                        <Button Content="PIN Ayarla / Değiştir" Padding="8,3"
+                                Command="{Binding SetupParentalLockCommand}"
+                                ToolTip="4–8 haneli PIN belirle (veya mevcut PIN'i değiştir)" />
+                        <Button Content="Kilidi Kapat" Padding="8,3" Margin="6,0,0,0"
+                                Command="{Binding DisableParentalLockCommand}"
+                                ToolTip="Mevcut PIN doğrulanır; kilitli kategoriler korunur" />
+                        <Button Content="🔒 Şimdi Kilitle" Padding="8,3" Margin="6,0,0,0"
+                                Command="{Binding LockNowCommand}"
+                                ToolTip="Uygulamayı yeniden başlatmadan hemen kilitle" />
+                    </DockPanel>
+                </Expander>
             </StackPanel>
         </Border>
 
-        <!-- Bölüm sekmeleri: Canlı TV / Filmler / Diziler -->
-        <StackPanel x:Name="SectionTabs" DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,6,8,2">
-            <RadioButton Content="📺 Canlı TV" GroupName="Section" Margin="0,0,16,0" FontSize="14"
-                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Live}" />
-            <RadioButton Content="🍿 Filmler" GroupName="Section" Margin="0,0,16,0" FontSize="14"
-                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Movies}" />
-            <RadioButton Content="🎞️ Diziler" GroupName="Section" Margin="0,0,16,0" FontSize="14"
-                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Series}" />
-            <RadioButton Content="★ Favoriler" GroupName="Section" FontSize="14"
-                         IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Favorites}" />
-        </StackPanel>
+        <!-- Bölüm sekmeleri: Canlı TV / Filmler / Diziler + katalog senkronu -->
+        <DockPanel x:Name="SectionTabs" DockPanel.Dock="Top" Margin="8,6,8,2">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button Content="Senkronu Durdur" Padding="8,3" Margin="0,0,6,0"
+                        Command="{Binding StopCatalogSyncCommand}"
+                        Visibility="{Binding IsSyncingCatalog, Converter={StaticResource BoolVis}}"
+                        ToolTip="Süregelen katalog senkronunu durdur (kaldığı yerden devam edilebilir)" />
+                <Button Content="⇓ Katalogu Senkronize Et" Padding="8,3"
+                        IsEnabled="{Binding IsSyncingCatalog, Converter={StaticResource InverseBool}}"
+                        Command="{Binding SyncCatalogAsyncCommand}"
+                        ToolTip="Geçerli bölümün tam kataloğunu diske indirir; arama sonra yerelden çalışır" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <RadioButton Content="📺 Canlı TV" GroupName="Section" Margin="0,0,16,0" FontSize="14"
+                             IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Live}" />
+                <RadioButton Content="🍿 Filmler" GroupName="Section" Margin="0,0,16,0" FontSize="14"
+                             IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Movies}" />
+                <RadioButton Content="🎞️ Diziler" GroupName="Section" Margin="0,0,16,0" FontSize="14"
+                             IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Series}" />
+                <RadioButton Content="★ Favoriler" GroupName="Section" FontSize="14"
+                             IsChecked="{Binding ActiveSection, Converter={StaticResource EnumToBoolean}, ConverterParameter=Favorites}" />
+            </StackPanel>
+        </DockPanel>
 
         <!-- Durum satırı -->
         <TextBlock x:Name="StatusBar" DockPanel.Dock="Bottom" Margin="8,4"
@@ -157,12 +185,17 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <TextBlock Text="{Binding SectionTitle}" FontWeight="SemiBold" Margin="8,8,8,4" />
                 <ListBox Grid.Row="1" Margin="8,0,8,8"
                          ItemsSource="{Binding Categories}"
                          SelectedItem="{Binding SelectedCategory}"
                          DisplayMemberPath="Title" />
+                <Button Grid.Row="2" Margin="8,0,8,8" Padding="6,4"
+                        Content="{Binding CategoryLockButtonText}"
+                        Command="{Binding ToggleSelectedCategoryLockCommand}"
+                        ToolTip="Ebeveyn kilidi açıkken seçili kategoriyi kilitler/açar" />
             </Grid>
 
             <GridSplitter x:Name="MainSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{DynamicResource BorderColor}" />
@@ -221,6 +254,7 @@
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <DockPanel Margin="8,6,8,4">
                         <Button DockPanel.Dock="Right" Content="Daha Fazla Yükle" Width="130"
@@ -254,10 +288,13 @@
                             </GridView>
                         </ListView.View>
                     </ListView>
-                    <TextBlock Grid.Row="2" Margin="8,0,8,4" TextWrapping="Wrap" MaxHeight="84"
-                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondary}"
-                               Text="{Binding SelectedItemDetails}" />
-                    <TextBlock Grid.Row="3" Margin="8,0,8,6" Foreground="{DynamicResource TextSecondary}"
+                    <ScrollViewer Grid.Row="2" Margin="8,0,8,4" MaxHeight="170" VerticalScrollBarVisibility="Auto">
+                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextSecondary}"
+                                   Text="{Binding SelectedItemDetails}" />
+                    </ScrollViewer>
+                    <TextBlock Grid.Row="3" Margin="8,0,8,2" Foreground="{DynamicResource TextSecondary}"
+                               Text="{Binding SyncStatusText}" />
+                    <TextBlock Grid.Row="4" Margin="8,0,8,6" Foreground="{DynamicResource TextSecondary}"
                                Text="Oynatmak için öğeye çift tıkla." />
                 </Grid>
             </Grid>

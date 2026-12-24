@@ -4,6 +4,8 @@ using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using StalkerPlayer.Core;
 using StalkerPlayer.Stalker;
 using StalkerPlayer.Storage;
@@ -112,7 +114,7 @@ internal static class Program
         Check(portal.LastUserAgent?.Contains("MAG250") == true, "MAG250 User-Agent");
         Check(portal.HandshakePrehash == expectedPrehash, "handshake isteğinde prehash");
 
-        var allLive = await session.GetAllItemsAsync(StalkerContentType.Live, "5");
+        var allLive = await GetAllViaPagesAsync(p => session.GetOrderedListPageAsync(StalkerContentType.Live, "5", p));
         Check(allLive.Count == 3, "sayfalama: 2 sayfa → 3 kanal");
         Check(allLive[0].ImageUrl == "http://portal.example.test/logos/kanal1.png", "göreli logo portal kökünden çözülür");
         Check(allLive[1].ImageUrl == "http://cdn.example.test/logos/kanal2.png", "mutlak logo korunur");
@@ -187,7 +189,7 @@ internal static class Program
 
         // EPG
         var epg = await session.GetShortEpgAsync("1");
-        Check(epg.Count == 2 && epg[0].Name == "Ana Haber", "get_short_epg ayrıştırma");
+        Check(epg.Count == 2 && epg[0].Title == "Ana Haber", "get_short_epg ayrıştırma");
 
         // WatchStore (geçici veritabanı): favori döngüsü + resume kaydı
         var dbPath = Path.Combine(Path.GetTempPath(), $"stalker-test-{Guid.NewGuid():N}.db");
@@ -243,7 +245,7 @@ internal static class Program
                   loaded.Portals[0].Name == "Ev Listesi" &&
                   loaded.Portals[1].Config.MacAddress == "00:1A:79:44:55:66" &&
                   loaded.ActivePortalId == "p2",
-                "çoklu portal listesi DPAPI ile kaydedilip okunur");
+                "çoklu portal listesi veritabanına kaydedilip okunur");
 
             // Boşaltılmış çoklu liste, boş snapshot olarak dönmeli (legacy'e düşüp dirilmemeli).
             PortalConfigStore.SaveAll([], null, portalsPath);
@@ -277,8 +279,352 @@ internal static class Program
             var unknownPage = await client5.GetOrderedListPageAsync(StalkerContentType.Vod, "11", 1);
             Check(!unknownPage.HasKnownTotal && unknownPage.TotalItems == 2,
                 "total_items yoksa HasKnownTotal=false");
-            var allUnknown = await client5.GetAllItemsAsync(StalkerContentType.Vod, "11");
-            Check(allUnknown.Count == 2, "bilinmeyen toplamda GetAllItems boş sayfada durur");
+            var allUnknown = await GetAllViaPagesAsync(p => client5.GetOrderedListPageAsync(StalkerContentType.Vod, "11", p));
+            Check(allUnknown.Count == 2, "bilinmeyen toplamda sayfalama boş sayfada durur");
+        }
+
+        // ---- Portal keşfi: adaylar, simple/full sınıflandırma, yedekler ----------------
+        var candidates = PortalConfig.EndpointCandidates("http://portal.example.test/c");
+        Check(candidates.Count == 3 &&
+              candidates[0].ToString() == "http://portal.example.test/c/portal.php" &&
+              candidates[1].ToString() == "http://portal.example.test/c/server/load.php" &&
+              candidates[2].ToString() == "http://portal.example.test/c/stalker_portal/server/load.php",
+            "keşif adayları: portal.php → server/load.php → stalker_portal/server/load.php");
+        Check(PortalConfig.EndpointCandidates("http://portal.example.test/x/custom.php").Count == 1,
+            "keşif: .php adresi tek adaydır");
+        Check(PortalConfig.IsCanonicalEndpoint(new Uri("http://portal.example.test/server/load.php")),
+            "kanonik endpoint tanınır");
+
+        var simplePortal = new FakePortal();
+        using (var httpS = new HttpClient(simplePortal))
+        {
+            var result = await PortalDiscoveryService.DiscoverAsync(
+                httpS, "http://portal.example.test/c", config.MacAddress);
+            Check(result.Config.Mode == PortalMode.Simple &&
+                  result.Config.EndpointUri.AbsolutePath.EndsWith("/portal.php") && !result.UsedFallback,
+                "keşif: token'sız veri = simple (portal.php)");
+            Check(simplePortal.HandshakeCalls == 0, "simple keşfinde handshake yapılmaz");
+        }
+
+        var fullPortal = new FakePortal { PortalPhpAbsent = true, ServerLoadPhpRequiresAuth = true };
+        using (var httpF = new HttpClient(fullPortal))
+        {
+            var result = await PortalDiscoveryService.DiscoverAsync(
+                httpF, "http://portal.example.test/c", config.MacAddress);
+            Check(result.Config.Mode == PortalMode.Full &&
+                  result.Config.EndpointUri.AbsolutePath.EndsWith("/server/load.php"),
+                "keşif: portal.php 404 + server/load.php auth = full");
+            Check(fullPortal.HandshakeCalls >= 1, "full keşfi handshake ile doğrulanır");
+        }
+
+        var wafPortal = new FakePortal { WafOnPortalPhp = true };
+        using (var httpW = new HttpClient(wafPortal))
+        {
+            var result = await PortalDiscoveryService.DiscoverAsync(
+                httpW, "http://portal.example.test/c", config.MacAddress);
+            Check(result.Config.Mode == PortalMode.Simple &&
+                  result.Config.EndpointUri.AbsolutePath.EndsWith("/server/load.php") &&
+                  wafPortal.HandshakeCalls == 0,
+                "keşif: WAF sayfasındaki 'Access denied' alt-dizgisi auth sanılmaz, sıradaki aday kazanır");
+        }
+
+        using (var httpX = new HttpClient(new ThrowingHandler()))
+        {
+            var fallback = await PortalDiscoveryService.DiscoverAsync(
+                httpX, "http://portal.example.test/c", config.MacAddress);
+            Check(fallback.UsedFallback && fallback.Config.Mode == PortalMode.Simple &&
+                  fallback.Config.EndpointUri.AbsolutePath.EndsWith("/portal.php"),
+                "keşif: çevrimdışı panel adresi simple yedeğiyle kaydedilir");
+            await CheckThrowsAsync(
+                () => PortalDiscoveryService.DiscoverAsync(
+                    httpX, "http://portal.example.test/server/load.php", config.MacAddress),
+                "keşif: kanonik adres çevrimdışıyken reddedilir");
+        }
+
+        // Simple oturum: handshake/token/watchdog yok
+        var simpleSessionPortal = new FakePortal();
+        using (var httpSS = new HttpClient(simpleSessionPortal))
+        {
+            var simpleCfg = PortalConfig.CreateWithEndpoint(
+                new Uri("http://portal.example.test/c/portal.php"), "http://portal.example.test/c",
+                config.MacAddress, mode: PortalMode.Simple);
+            using var simpleSession = new StalkerSession(new StalkerClient(httpSS, simpleCfg));
+            var cats = await simpleSession.GetCategoriesAsync(StalkerContentType.Live);
+            Check(cats.Count == 2 && simpleSessionPortal.HandshakeCalls == 0 &&
+                  !simpleSession.Client.IsAuthenticated,
+                "simple oturum: handshake olmadan katalog çalışır");
+            await Task.Delay(150);
+            Check(simpleSessionPortal.WatchdogInits.Count == 0, "simple oturumda watchdog ping'i yok");
+        }
+
+        // Watchdog: profil temposu yakalanır, init=1 ping'i hemen gider
+        var watchdogPortal = new FakePortal();
+        using (var httpWD = new HttpClient(watchdogPortal))
+        {
+            using var wdSession = new StalkerSession(new StalkerClient(httpWD, config));
+            await wdSession.EnsureAuthenticatedAsync();
+            Check(wdSession.Client.WatchdogTimeoutSeconds == 60, "watchdog_timeout profilden okunur (60 sn)");
+            await Task.Delay(400);
+            Check(watchdogPortal.WatchdogInits.Count >= 1 && watchdogPortal.WatchdogInits[0] == "1",
+                "watchdog ilk ping init=1 gider");
+        }
+
+        // Toplu EPG + kısa EPG birleşimi
+        var bulkPortal = new FakePortal();
+        using (var httpB = new HttpClient(bulkPortal))
+        {
+            var bulkSession = new StalkerSession(new StalkerClient(httpB, config));
+            var bulk = await bulkSession.GetBulkEpgAsync();
+            Check(bulk.TryGetValue("1", out var bulkList) && bulkList.Count == 2 &&
+                  bulkList[0].Title == "Toplu Bir" && bulkList[0].Description == "Toplu açıklama",
+                "get_epg_info toplu ayrıştırma (kanal → programlar)");
+        }
+        var futurePortal = new FakePortal { BulkEpgFutureOnly = true };
+        using (var httpFU = new HttpClient(futurePortal))
+        {
+            var futureSession = new StalkerSession(new StalkerClient(httpFU, config));
+            var merged = await futureSession.GetChannelEpgAsync("1");
+            Check(merged.Any(p => p.Title == "Ana Haber") && merged.Any(p => p.Title == "Toplu Bir"),
+                "EPG: toplu yalnız gelecekse kısa EPG ile birleşir");
+        }
+
+        // get_all_channels (tekrar id ile dedupe)
+        var allPortal = new FakePortal();
+        using (var httpAC = new HttpClient(allPortal))
+        {
+            var acSession = new StalkerSession(new StalkerClient(httpAC, config));
+            var channels = await acSession.GetAllChannelsAsync();
+            Check(channels.Count == 3 && channels[0].Name == "Kanal Bir",
+                "get_all_channels: tek yanıt + id dedupe");
+        }
+
+        // Portal-side arama parametresi
+        var searchPortal = new FakePortal();
+        using (var httpP = new HttpClient(searchPortal))
+        {
+            var searchSession = new StalkerSession(new StalkerClient(httpP, config));
+            var hits = await searchSession.GetOrderedListPageAsync(
+                StalkerContentType.Vod, "11", 1, default, "arama");
+            Check(hits.Items.Count == 1 && hits.Items[0].Name == "Arama Filmi" &&
+                  searchPortal.LastSearchTerm == "arama",
+                "portal-side arama: search parametresi + filtreli sonuç");
+            var miss = await searchSession.GetOrderedListPageAsync(
+                StalkerContentType.Vod, "11", 1, default, "yokboyle");
+            Check(miss.Items.Count == 0, "portal-side arama: eşleşmesiz boş döner");
+        }
+
+        // Yerel katalog: senkron durumu, sözcüklü arama, kilit dışlaması
+        var localDbPath = Path.Combine(Path.GetTempPath(), $"stalker-local-{Guid.NewGuid():N}.db");
+        try
+        {
+            var localStore = new WatchStore(localDbPath);
+            CatalogItem LocalItem(string id, string name, string cat) => new()
+            {
+                ContentType = StalkerContentType.Live, Id = id, Name = name, CategoryId = cat,
+            };
+            localStore.SaveCatalogPage("yerel-key", StalkerContentType.Live,
+                [LocalItem("1", "Kanal Bir", "5"), LocalItem("2", "Kanal İki", "5"), LocalItem("3", "Spor TV", "9")],
+                nextPage: 3, totalItems: 3, completed: true);
+
+            Check(localStore.GetCatalogSyncState("yerel-key", StalkerContentType.Live) is { Completed: true, NextPage: 3 } &&
+                  localStore.CatalogCount("yerel-key", StalkerContentType.Live) == 3,
+                "katalog senkron durumu + sayac");
+            Check(localStore.SearchCatalog("yerel-key", StalkerContentType.Live, "kanal bir", null, false).Count == 1 &&
+                  localStore.SearchCatalog("yerel-key", StalkerContentType.Live, "KANAL", null, false).Count == 2,
+                "yerel arama: her sözcük geçmeli, büyük/küçük duyarsız");
+
+            localStore.SetCategoryLocked("yerel-key", StalkerContentType.Live, "5", true);
+            Check(localStore.SearchCatalog("yerel-key", StalkerContentType.Live, "kanal", null, excludeLocked: true).Count == 0 &&
+                  localStore.SearchCatalog("yerel-key", StalkerContentType.Live, "kanal", null, excludeLocked: false).Count == 2 &&
+                  localStore.GetLockedCategories("yerel-key").Contains((StalkerContentType.Live, "5")),
+                "yerel arama kilitli kategoriyi dışlar");
+
+            // PIN + ayarlar
+            Check(!ParentalPin.IsValidPin("123") && !ParentalPin.IsValidPin("123456789") &&
+                  ParentalPin.IsValidPin("12345678"),
+                "PIN biçimi 4–8 rakam");
+            var pinHash = ParentalPin.Hash("1234");
+            Check(pinHash != "1234" && ParentalPin.Verify("1234", pinHash) && !ParentalPin.Verify("9999", pinHash),
+                "PIN PBKDF2 özeti doğrular/yanlışı reddeder");
+            localStore.SetPinHash(pinHash);
+            localStore.SetParentalLockEnabled(true);
+            Check(localStore.VerifyPin("1234") && !localStore.VerifyPin("0000") &&
+                  localStore.IsParentalLockEnabled,
+                "PIN özeti + kilit anahtarı depoda kalıcı");
+
+            // Favoride kategori kimliği korunur (kilit filtresi için)
+            var catFav = new CatalogItem
+            {
+                ContentType = StalkerContentType.Live, Id = "77", Name = "Kilitli Kanal", CategoryId = "5",
+            };
+            localStore.ToggleFavorite("yerel-key", StalkerContentType.Live, catFav);
+            Check(localStore.GetFavorites("yerel-key")[0].CategoryId == "5",
+                "favori kategori kimliği saklanır");
+        }
+        finally
+        {
+            try { File.Delete(localDbPath); } catch { /* test temizliği */ }
+        }
+
+        // CatalogSyncService uçtan uca (sahte portal)
+        var syncDbPath = Path.Combine(Path.GetTempPath(), $"stalker-sync-{Guid.NewGuid():N}.db");
+        try
+        {
+            var syncStore = new WatchStore(syncDbPath);
+            var syncPortal = new FakePortal();
+            using var httpSync = new HttpClient(syncPortal);
+            using var syncSession = new StalkerSession(new StalkerClient(httpSync, config));
+            await CatalogSyncService.SyncTypeAsync(
+                syncSession, syncStore, "sync-key", StalkerContentType.Vod, restart: true);
+            Check(syncStore.GetCatalogSyncState("sync-key", StalkerContentType.Vod) is { Completed: true } &&
+                  syncStore.CatalogCount("sync-key", StalkerContentType.Vod) == 2 &&
+                  syncStore.SearchCatalog("sync-key", StalkerContentType.Vod, "sahte film", null, false).Count == 2,
+                "katalog senkronu: sayfalar diske iner, arama çalışır");
+        }
+        finally
+        {
+            try { File.Delete(syncDbPath); } catch { /* test temizliği */ }
+        }
+
+        // Mod + endpoint kalıcılığı (DPAPI dosyasında)
+        var modePath = Path.Combine(Path.GetTempPath(), $"stalker-mode-{Guid.NewGuid():N}.dat");
+        try
+        {
+            var modeProfile = new PortalProfile
+            {
+                Id = "m1",
+                Name = "Full Liste",
+                Config = PortalConfig.CreateWithEndpoint(
+                    new Uri("http://portal.example.test/c/server/load.php"), "http://portal.example.test/c",
+                    "00:1A:79:22:33:44", mode: PortalMode.Full),
+            };
+            PortalConfigStore.SaveAll([modeProfile], "m1", modePath);
+            var modeLoaded = PortalConfigStore.LoadAll(modePath);
+            Check(modeLoaded.Portals.Count == 1 &&
+                  modeLoaded.Portals[0].Config.Mode == PortalMode.Full &&
+                  modeLoaded.Portals[0].Config.EndpointUri.AbsolutePath.EndsWith("/server/load.php"),
+                "mod + çözülmüş endpoint DPAPI kaydında saklanır");
+        }
+        finally
+        {
+            try { File.Delete(modePath); } catch { /* test temizliği */ }
+        }
+
+        // RemapPortalKey: keşif endpoint değiştirirse eski anahtarın verisi yeni anahtara taşınır
+        var remapDbPath = Path.Combine(Path.GetTempPath(), $"stalker-remap-{Guid.NewGuid():N}.db");
+        try
+        {
+            var remapStore = new WatchStore(remapDbPath);
+            var remapItem = new CatalogItem
+            {
+                ContentType = StalkerContentType.Vod, Id = "101", Name = "Remap Film",
+                Cmd = "ffmpeg /media/r.mp4", CategoryId = "11",
+            };
+            remapStore.ToggleFavorite("eski-anahtar", StalkerContentType.Vod, remapItem);
+            remapStore.UpsertResume("eski-anahtar", StalkerContentType.Vod, "101", "Remap Film", 120, 900);
+            // Yeni anahtarda aynı öğe zaten varsa remap onu ezmez (mevcut kazanır).
+            remapStore.ToggleFavorite("yeni-anahtar", StalkerContentType.Vod, remapItem);
+            remapStore.RemapPortalKey("eski-anahtar", "yeni-anahtar");
+            Check(remapStore.GetFavorites("yeni-anahtar").Count == 1 &&
+                  remapStore.GetFavorites("eski-anahtar").Count == 0 &&
+                  remapStore.GetResume("yeni-anahtar", StalkerContentType.Vod, "101") is { Position: 120 } &&
+                  remapStore.GetResume("eski-anahtar", StalkerContentType.Vod, "101") is null,
+                "portal anahtarı remap: favori/resume yeni anahtara taşınır, eski boşalır");
+        }
+        finally
+        {
+            try { File.Delete(remapDbPath); } catch { /* test temizliği */ }
+        }
+
+        // Taşınabilirlik: tek .db dosyasını kopyalamak listeyi + bağlı veriyi taşır
+        var portableSrc = Path.Combine(Path.GetTempPath(), $"stalker-portable-src-{Guid.NewGuid():N}.db");
+        var portableDst = Path.Combine(Path.GetTempPath(), $"stalker-portable-dst-{Guid.NewGuid():N}.db");
+        try
+        {
+            var portableCfg = PortalConfig.CreateWithEndpoint(
+                new Uri("http://portal.example.test/c/server/load.php"), "http://portal.example.test/c",
+                "00:1A:79:AA:BB:CC", mode: PortalMode.Full);
+            var portableProfile = new PortalProfile { Id = "p9", Name = "Taşınabilir Liste", Config = portableCfg };
+            PortalConfigStore.SaveAll([portableProfile], "p9", portableSrc);
+
+            var srcStore = new WatchStore(portableSrc);
+            var pkey = WatchStore.PortalKeyFor(portableCfg);
+            srcStore.ToggleFavorite(pkey, StalkerContentType.Vod, new CatalogItem
+            {
+                ContentType = StalkerContentType.Vod, Id = "101", Name = "Taşınabilir Film",
+                Cmd = "ffmpeg /media/x.mp4", CategoryId = "11",
+            });
+            srcStore.UpsertResume(pkey, StalkerContentType.Vod, "101", "Taşınabilir Film", 300, 3600);
+
+            // Uygulama kapanışındaki checkpoint'i taklit et (WAL ana dosyaya işlensin).
+            using (var checkpoint = new SqliteConnection($"Data Source={portableSrc}"))
+            {
+                checkpoint.Open();
+                using var cmd = checkpoint.CreateCommand();
+                cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+                cmd.ExecuteNonQuery();
+            }
+
+            // Diğer bilgisayar: yalnız ana .db dosyası geldi.
+            File.Copy(portableSrc, portableDst);
+            var dstPortals = PortalConfigStore.LoadAll(portableDst);
+            var dstStore = new WatchStore(portableDst);
+            Check(dstPortals.Portals.Count == 1 &&
+                  dstPortals.Portals[0].Id == "p9" &&
+                  dstPortals.Portals[0].Config.Mode == PortalMode.Full &&
+                  dstPortals.Portals[0].Config.MacAddress == "00:1A:79:AA:BB:CC" &&
+                  dstPortals.Portals[0].Config.EndpointUri.AbsolutePath.EndsWith("/server/load.php") &&
+                  dstStore.GetFavorites(pkey).Count == 1 &&
+                  dstStore.GetResume(pkey, StalkerContentType.Vod, "101") is { Position: 300 },
+                "tek .db kopyası: liste + favori + resume diğer bilgisayarda aynen açılır");
+        }
+        finally
+        {
+            try { File.Delete(portableSrc); } catch { /* test temizliği */ }
+            try { File.Delete(portableDst); } catch { /* test temizliği */ }
+        }
+
+        // Eski DPAPI portals.dat → SQLite göçü (bir kez, dosya .migrated olur)
+        var legacyDir = Path.Combine(Path.GetTempPath(), $"stalker-legacy-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(legacyDir);
+        var legacyDb = Path.Combine(Path.GetTempPath(), $"stalker-legacy-{Guid.NewGuid():N}.db");
+        try
+        {
+            var legacyJson = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                Portals = new[]
+                {
+                    new
+                    {
+                        Id = "legacy1", Name = "Eski Liste",
+                        PortalUrl = "http://eski.example.test/c", MacAddress = "00:1A:79:11:11:11",
+                        Username = (string?)null, Password = (string?)null, SerialNumber = (string?)null,
+                        TimeZone = "Europe/Istanbul", Mode = "Simple",
+                        Endpoint = "http://eski.example.test/c/portal.php",
+                    },
+                },
+                ActivePortalId = "legacy1",
+            });
+            var legacyDatPath = Path.Combine(legacyDir, "portals.dat");
+            File.WriteAllBytes(legacyDatPath,
+                ProtectedData.Protect(legacyJson, null, DataProtectionScope.CurrentUser));
+
+            Check(PortalConfigStore.ImportLegacyDatFiles(legacyDb, legacyDir),
+                "eski DPAPI listesi veritabanına içe aktarılır");
+            var migrated = PortalConfigStore.LoadAll(legacyDb);
+            Check(migrated.Portals.Count == 1 &&
+                  migrated.Portals[0].Name == "Eski Liste" &&
+                  migrated.Portals[0].Config.Mode == PortalMode.Simple &&
+                  migrated.ActivePortalId == "legacy1" &&
+                  !File.Exists(legacyDatPath) && File.Exists(legacyDatPath + ".migrated"),
+                "göç: liste + mod + aktif id taşınır, eski dosya .migrated olur");
+            Check(!PortalConfigStore.ImportLegacyDatFiles(legacyDb, legacyDir),
+                "göç tekrar çalışmaz (DB dolu)");
+        }
+        finally
+        {
+            try { File.Delete(legacyDb); } catch { /* test temizliği */ }
+            try { Directory.Delete(legacyDir, recursive: true); } catch { /* test temizliği */ }
         }
 
         // Görsel önbelleği LRU sınırına (500) saygı duyar
@@ -309,6 +655,33 @@ internal static class Program
         {
             _failed++;
             Console.WriteLine($"  FAIL  {name}");
+        }
+    }
+
+    /// <summary>Sayfaları dolaşır: boş sayfa veya bilinen toplam dolunca durur (kaldırılan GetAllItemsAsync'in test karşılığı).</summary>
+    private static async Task<IReadOnlyList<CatalogItem>> GetAllViaPagesAsync(Func<int, Task<CatalogPage>> fetchPage)
+    {
+        var all = new List<CatalogItem>();
+        for (var page = 1; page <= 500; page++)
+        {
+            var result = await fetchPage(page);
+            all.AddRange(result.Items);
+            if (result.Items.Count == 0 || (result.HasKnownTotal && all.Count >= result.TotalItems))
+                break;
+        }
+        return all;
+    }
+
+    private static async Task CheckThrowsAsync(Func<Task> action, string name)
+    {
+        try
+        {
+            await action();
+            Check(false, name);
+        }
+        catch (Exception)
+        {
+            Check(true, name);
         }
     }
 

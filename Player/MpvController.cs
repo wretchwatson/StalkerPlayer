@@ -59,7 +59,11 @@ public sealed class MpvController : IDisposable
             if (!string.IsNullOrWhiteSpace(userAgent))
                 SetOption("user-agent", userAgent);
             if (httpHeaderFields is { Count: > 0 })
-                SetOption("http-header-fields", string.Join(",", httpHeaderFields));
+            {
+                var errHeaders = MpvNative.SetOptionStringList(_handle, "http-header-fields", httpHeaderFields);
+                if (errHeaders < 0)
+                    StatusChanged?.Invoke($"option http-header-fields reddedildi ({errHeaders})");
+            }
 
             var err = MpvNative.Initialize(_handle);
             if (err < 0)
@@ -166,7 +170,7 @@ public sealed class MpvController : IDisposable
         if (!string.IsNullOrWhiteSpace(userAgent))
             MpvNative.SetPropertyString(h, "user-agent", userAgent);
         if (httpHeaderFields is { Count: > 0 })
-            MpvNative.SetPropertyString(h, "http-header-fields", string.Join(",", httpHeaderFields));
+            MpvNative.SetPropertyStringList(h, "http-header-fields", httpHeaderFields);
     }
 
     public string GetPropertyString(string name)
@@ -241,7 +245,7 @@ public sealed class MpvController : IDisposable
                 DispatcherInvoke(() => DurationChanged?.Invoke(duration));
                 break;
             case "pause" when prop.Format == MpvNative.FormatFlag && prop.Data != IntPtr.Zero:
-                _paused = Marshal.ReadByte(prop.Data) != 0;
+                _paused = Marshal.ReadInt32(prop.Data) != 0;
                 // Dosya yokken gelen ilk pause=false olayı durumu kirletmesin.
                 if (_hasFile)
                 {
@@ -256,7 +260,7 @@ public sealed class MpvController : IDisposable
                 DispatcherInvoke(() => VolumeChanged?.Invoke(volume));
                 break;
             case "mute" when prop.Format == MpvNative.FormatFlag && prop.Data != IntPtr.Zero:
-                _muted = Marshal.ReadByte(prop.Data) != 0;
+                _muted = Marshal.ReadInt32(prop.Data) != 0;
                 var muted = _muted;
                 DispatcherInvoke(() => MutedChanged?.Invoke(muted));
                 break;
