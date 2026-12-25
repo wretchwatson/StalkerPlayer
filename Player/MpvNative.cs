@@ -11,23 +11,22 @@ internal static partial class MpvNative
 {
     private const string Dll = "libmpv-2.dll";
 
-    // mpv_format (client.h'dan doğrulandı: STRING=1, FLAG=3, INT64=4, DOUBLE=5, NODE=6, NODE_ARRAY=7)
-    public const int FormatNone = 0;
+    // mpv_format (client.h'dan doğrulandı: STRING=1, FLAG=3, DOUBLE=5, NODE=6, NODE_ARRAY=7)
     public const int FormatString = 1;
     public const int FormatFlag = 3;
-    public const int FormatInt64 = 4;
     public const int FormatDouble = 5;
     public const int FormatNode = 6;
     public const int FormatNodeArray = 7;
 
     // mpv_event_id (client.h)
-    public const int EventNone = 0;
     public const int EventShutdown = 1;
-    public const int EventLogMessage = 2;
-    public const int EventStartFile = 6;
     public const int EventEndFile = 7;
     public const int EventFileLoaded = 8;
     public const int EventPropertyChange = 22;
+
+    // mpv_end_file_reason (client.h)
+    public const int EndFileReasonEof = 0;
+    public const int EndFileReasonError = 4;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MpvEvent
@@ -47,12 +46,10 @@ internal static partial class MpvNative
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    public struct MpvEventLogMessage
+    public struct MpvEventEndFile
     {
-        public IntPtr Prefix;
-        public IntPtr Level;
-        public IntPtr Text;
-        public int LogLevel;
+        public int Reason;
+        public int Error;
     }
 
     [LibraryImport(Dll, EntryPoint = "mpv_create")]
@@ -239,6 +236,4 @@ internal static partial class MpvNative
             Marshal.FreeCoTaskMem(listPtr);
         }
     }
-
-    public static string ErrorString(int error) => error == 0 ? "ok" : $"mpv error {error}";
 }

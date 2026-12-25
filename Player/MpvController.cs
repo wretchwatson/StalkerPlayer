@@ -310,12 +310,6 @@ public sealed class MpvController : IDisposable
         finally { MpvNative.Free(ptr); }
     }
 
-    public double GetTimePosition()
-    {
-        var s = GetPropertyString("time-pos");
-        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
-    }
-
     private void EventLoop()
     {
         while (_running)
@@ -351,7 +345,12 @@ public sealed class MpvController : IDisposable
                 case MpvNative.EventEndFile:
                     _hasFile = false;
                     PostStatus("dosya bitti");
-                    if (_isLiveLoad && !_userStopped && !_stallRaised)
+                    // loadfile ... replace sırasında eski dosya STOP (2) ile kapanır;
+                    // yalnız gerçek EOF (0) veya hata (4) kesinti sayılır.
+                    var isRealInterrupt = ev.Data == IntPtr.Zero ||
+                        Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data).Reason
+                            is MpvNative.EndFileReasonEof or MpvNative.EndFileReasonError;
+                    if (isRealInterrupt && _isLiveLoad && !_userStopped && !_stallRaised)
                     {
                         _stallRaised = true;
                         DispatcherInvoke(() => LivePlaybackInterrupted?.Invoke());

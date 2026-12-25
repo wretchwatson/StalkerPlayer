@@ -21,6 +21,7 @@ public sealed partial class MainWindowViewModel
     private CatalogItem? _liveItem;
     private int _liveReconnectAttempts;
     private bool _liveReconnectInFlight;
+    private DateTime _liveLoadedAtUtc = DateTime.MinValue;
 
     partial void OnVolumeChanged(double value)
     {
@@ -209,7 +210,8 @@ public sealed partial class MainWindowViewModel
     {
         TouchActivity(); // oynatım etkileşim sayılır; kilit film yarıdayken devreye girmez
         // Yeniden bağlanılan canlı yayın 30 sn sorunsuz aktıysa deneme sayacını sıfırla.
-        if (_liveReconnectAttempts > 0 && seconds >= 30)
+        if (_liveReconnectAttempts > 0 && _liveItem is not null &&
+            DateTime.UtcNow - _liveLoadedAtUtc >= TimeSpan.FromSeconds(30))
             _liveReconnectAttempts = 0;
         _lastPosition = seconds;
         if (!IsSeeking)
@@ -332,6 +334,7 @@ public sealed partial class MainWindowViewModel
             ApplyResumeIfAny(type, SelectedItem.Id);
             _liveItem = type == StalkerContentType.Live ? SelectedItem : null;
             _liveReconnectAttempts = 0;
+            _liveLoadedAtUtc = DateTime.UtcNow;
             _player.Load(link.Url, isLive: type == StalkerContentType.Live);
         }
         catch (Exception ex)
@@ -469,31 +472,44 @@ public sealed partial class MainWindowViewModel
         }
 
         _liveReconnectInFlight = true;
-        var attempt = ++_liveReconnectAttempts;
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt, 5)));
-            if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session) || !IsCurrentPlaybackLive)
-                return;
-
-            Status = $"Bağlantı koptu — taze linkle yeniden bağlanılıyor ({attempt}/6)…";
-            var link = await session.CreateLinkAsync(StalkerContentType.Live, item.Cmd);
-            if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session))
-                return;
-            if (!link.IsDirectlyPlayable)
+            while (_liveReconnectAttempts < 6)
             {
-                Status = $"'{item.Name}' için yeniden oynatılabilir link üretilemedi.";
-                return;
+                var attempt = ++_liveReconnectAttempts;
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt, 5)));
+                if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session) || !IsCurrentPlaybackLive)
+                    return;
+
+                try
+                {
+                    Status = $"Bağlantı koptu — taze linkle yeniden bağlanılıyor ({attempt}/6)…";
+                    var link = await session.CreateLinkAsync(StalkerContentType.Live, item.Cmd);
+                    if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session))
+                        return;
+                    if (!link.IsDirectlyPlayable)
+                    {
+                        Status = $"'{item.Name}' için yeniden oynatılabilir link üretilemedi ({attempt}/6).";
+                        continue;
+                    }
+
+                    _player.SetStreamHeaders(
+                        StalkerClient.MagUserAgent,
+                        session.Client.BuildPlaybackHeaders());
+                    _liveLoadedAtUtc = DateTime.UtcNow;
+                    _player.Load(link.Url, isLive: true);
+                    return; // yeni Load() başarılı; olası sonraki kesinti olayı yeniden tetikler
+                }
+                catch (Exception ex)
+                {
+                    if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session))
+                        return;
+                    Status = $"Yeniden bağlanma hatası ({attempt}/6, {ex.GetType().Name}): {ex.Message}";
+                }
             }
 
-            _player.SetStreamHeaders(
-                StalkerClient.MagUserAgent,
-                session.Client.BuildPlaybackHeaders());
-            _player.Load(link.Url, isLive: true);
-        }
-        catch (Exception ex)
-        {
-            Status = $"Yeniden bağlanma hatası ({ex.GetType().Name}): {ex.Message}";
+            if (ReferenceEquals(_liveItem, item) && ReferenceEquals(_session, session))
+                Status = $"'{item.Name}' için yeniden bağlanma denemeleri tükendi.";
         }
         finally
         {

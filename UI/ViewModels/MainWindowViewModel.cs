@@ -218,14 +218,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private bool _syncingVolume;
     private bool _syncingMute;
 
-
-
-
-
-
-
-
-
     /// <summary>Log satırını UI thread'inde status alanına taşır (sırlar client'ta maskeli).</summary>
     public void LogFromClient(string message)
     {
