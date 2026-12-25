@@ -31,6 +31,21 @@ public sealed class MpvController : IDisposable
 
     public event Action<bool>? MutedChanged;
 
+    /// <summary>
+    /// Canlı yayın kesintisi: dosya bitti (EOF) veya konum 10 sn'dir ilerlemiyor
+    /// (sağlayıcı bağlantıyı sessizce kapattı). Yeniden bağlanma kararı üst katmandadır
+    /// (taze create_link gerekir; aynı link + play_token genelde reddedilir).
+    /// </summary>
+    public event Action? LivePlaybackInterrupted;
+
+    private static readonly TimeSpan StallThreshold = TimeSpan.FromSeconds(10);
+    private volatile bool _isLiveLoad;
+    private volatile bool _userStopped = true;
+    private volatile bool _userPaused;
+    private volatile bool _stallRaised;
+    private double _lastObservedPosition = -1;
+    private DateTime _lastPositionAdvanceUtc = DateTime.UtcNow;
+
     private readonly object _seekLock = new();
     private double? _pendingSeek;
     private double _volume = 100;
@@ -88,17 +103,130 @@ public sealed class MpvController : IDisposable
         StatusChanged?.Invoke("mpv hazır");
     }
 
-    public void Load(string url)
+    /// <summary>
+    /// Canlı MPEG-TS algılama (IPTVnator #2749 / PR #2750 ile aynı kural):
+    /// açık `extension=` sorgu parametresi yol uzantısını ezer; yoksa yolun `.ts`
+    /// ile bitmesi gerekir. Stalker linkleri genelde `extension=ts` taşır ve
+    /// uzantısız `/live/play/...` adresine yönlenir.
+    /// </summary>
+    public static bool IsLiveMpegTsUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri))
+            return false;
+
+        var extensionParts = uri.Query.TrimStart('?')
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .FirstOrDefault(parts => parts.Length == 2 &&
+                                     string.Equals(parts[0].Trim(), "extension", StringComparison.OrdinalIgnoreCase));
+        var extension = extensionParts?[1].Trim().TrimStart('.').ToLowerInvariant();
+        if (extension is not null)
+            return extension == "ts";
+
+        return uri.AbsolutePath.EndsWith(".ts", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private const string LiveMpegTsStreamLavfOptions =
+        "reconnect=1,reconnect_streamed=1,reconnect_delay_max=1";
+
+    private const string LiveMpegTsLoadOptions =
+        $"stream-lavf-o=\"{LiveMpegTsStreamLavfOptions}\",cache-secs=0.5,demuxer-max-back-bytes=0";
+
+    private bool _liveMpegTsFallbackApplied;
+    private string? _savedStreamLavfOptions;
+    private string? _savedCacheSecs;
+    private string? _savedDemuxerMaxBackBytes;
+
+    /// <summary>
+    /// Yükleme. Canlı MPEG-TS'te per-load reconnect seçenekleri denenir: bazı
+    /// sağlayıcılar Content-Length'siz TS yanıtını erken kapatır; `reconnect_streamed`
+    /// olmadan FFmpeg EOF döner ve yayın 12–40 sn'de bir kesilir (IPTVnator #2749).
+    /// Seçenekler HLS/VOD'a uygulanmaz (#1682: HLS'de zararlı). loadfile argüman
+    /// düzeni mpv sürümüne göre değiştiğinden (≥0.38 indeksli düzen) reddedilirse
+    /// eski düzene, o da olmazsa property üzerinden aynı seçeneklere düşülür.
+    /// </summary>
+    public void Load(string url, bool isLive = false)
     {
         var h = RequireHandle();
         lock (_seekLock)
             _pendingSeek = null;
-        var err = MpvNative.CommandAsync(h, "loadfile", url, "replace");
+        _isLiveLoad = isLive;
+        _userStopped = false;
+        _userPaused = false;
+        _stallRaised = false;
+        _lastObservedPosition = -1;
+        _lastPositionAdvanceUtc = DateTime.UtcNow;
+
+        var err = -1;
+        if (isLive && IsLiveMpegTsUrl(url))
+        {
+            // Senkron komut: yanlış argüman düzeni anında <0 ile reddedilir, düşüş yapılabilir.
+            // loadfile <options> parametresi tek bir virgüllü dize argümanıdır.
+            err = MpvNative.Command(h, "loadfile", url, "replace", "-1", LiveMpegTsLoadOptions);
+            if (err < 0)
+            {
+                err = MpvNative.Command(h, "loadfile", url, "replace", LiveMpegTsLoadOptions);
+            }
+            if (err < 0)
+            {
+                ApplyLiveMpegTsFallbackProperties(h);
+                err = MpvNative.Command(h, "loadfile", url, "replace");
+            }
+        }
+        else
+        {
+            RestoreLiveMpegTsFallbackProperties(h);
+            err = MpvNative.CommandAsync(h, "loadfile", url, "replace");
+        }
+
         StatusChanged?.Invoke(err == 0 ? "yükleniyor..." : $"loadfile hata: {err}");
+    }
+
+    private void ApplyLiveMpegTsFallbackProperties(IntPtr h)
+    {
+        if (!_liveMpegTsFallbackApplied)
+        {
+            _savedStreamLavfOptions = ReadPropertyOrNull(h, "stream-lavf-o");
+            _savedCacheSecs = ReadPropertyOrNull(h, "cache-secs");
+            _savedDemuxerMaxBackBytes = ReadPropertyOrNull(h, "demuxer-max-back-bytes");
+            _liveMpegTsFallbackApplied = true;
+        }
+
+        MpvNative.SetPropertyString(h, "stream-lavf-o", LiveMpegTsStreamLavfOptions);
+        MpvNative.SetPropertyString(h, "cache-secs", "0.5");
+        MpvNative.SetPropertyString(h, "demuxer-max-back-bytes", "0");
+    }
+
+    private void RestoreLiveMpegTsFallbackProperties(IntPtr h)
+    {
+        if (!_liveMpegTsFallbackApplied)
+            return;
+
+        if (_savedStreamLavfOptions is not null)
+            MpvNative.SetPropertyString(h, "stream-lavf-o", _savedStreamLavfOptions);
+        if (_savedCacheSecs is not null)
+            MpvNative.SetPropertyString(h, "cache-secs", _savedCacheSecs);
+        if (_savedDemuxerMaxBackBytes is not null)
+            MpvNative.SetPropertyString(h, "demuxer-max-back-bytes", _savedDemuxerMaxBackBytes);
+
+        _savedStreamLavfOptions = null;
+        _savedCacheSecs = null;
+        _savedDemuxerMaxBackBytes = null;
+        _liveMpegTsFallbackApplied = false;
+    }
+
+    private static string? ReadPropertyOrNull(IntPtr h, string name)
+    {
+        var ptr = MpvNative.GetPropertyString(h, name);
+        if (ptr == IntPtr.Zero)
+            return null;
+        try { return MpvNative.PtrToUtf8(ptr); }
+        finally { MpvNative.Free(ptr); }
     }
 
     public void Stop()
     {
+        _userStopped = true;
         var h = TryGetHandle();
         if (h == IntPtr.Zero) return;
         MpvNative.CommandAsync(h, "stop");
@@ -157,6 +285,7 @@ public sealed class MpvController : IDisposable
     public void SetPaused(bool paused)
     {
         var h = RequireHandle();
+        _userPaused = paused;
         _paused = paused;
         MpvNative.SetPropertyString(h, "pause", paused ? "yes" : "no");
     }
@@ -193,7 +322,10 @@ public sealed class MpvController : IDisposable
         {
             var eventPtr = MpvNative.WaitEvent(_handle, 0.25);
             if (eventPtr == IntPtr.Zero)
+            {
+                CheckStall(); // olay gelmezken de donmayı fark et (yoksa döngü bunu atlar)
                 continue;
+            }
 
             var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(eventPtr);
             switch (ev.EventId)
@@ -219,11 +351,34 @@ public sealed class MpvController : IDisposable
                 case MpvNative.EventEndFile:
                     _hasFile = false;
                     PostStatus("dosya bitti");
+                    if (_isLiveLoad && !_userStopped && !_stallRaised)
+                    {
+                        _stallRaised = true;
+                        DispatcherInvoke(() => LivePlaybackInterrupted?.Invoke());
+                    }
                     break;
                 case MpvNative.EventShutdown:
                     return;
             }
+
+            CheckStall();
         }
+    }
+
+    /// <summary>Konum ilerlemiyorsa (sağlayıcı bağlantıyı sessizce kapattıysa) kesintiyi bildirir.</summary>
+    private void CheckStall()
+    {
+        // _paused'a bakılmaz: mpv veri açlığında kendiliğinden pause bildirir (bu da
+        // bir donma belirtisidir); kullanıcının bilinçli molası _userPaused'tır.
+        if (!_isLiveLoad || _userStopped || !_hasFile || _userPaused || _stallRaised)
+            return;
+        if (_lastObservedPosition < 0)
+            return; // ilk konum gelmeden (yükleme sürerken) tetikleme
+        if (DateTime.UtcNow - _lastPositionAdvanceUtc <= StallThreshold)
+            return;
+
+        _stallRaised = true;
+        DispatcherInvoke(() => LivePlaybackInterrupted?.Invoke());
     }
 
     private void HandlePropertyChange(IntPtr data)
@@ -237,6 +392,12 @@ public sealed class MpvController : IDisposable
         {
             case "time-pos" when prop.Format == MpvNative.FormatDouble && prop.Data != IntPtr.Zero:
                 var seconds = Marshal.PtrToStructure<double>(prop.Data);
+                if (seconds > _lastObservedPosition + 0.05)
+                {
+                    _lastObservedPosition = seconds;
+                    _lastPositionAdvanceUtc = DateTime.UtcNow;
+                    _stallRaised = false;
+                }
                 // Resume kaydı burada throttle edilir (her olayda diske yazma yok).
                 DispatcherInvoke(() => TimePositionChanged?.Invoke(seconds));
                 break;

@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using StalkerPlayer.Core;
+using StalkerPlayer.Player;
 using StalkerPlayer.Stalker;
 using StalkerPlayer.Storage;
 using StalkerPlayer.UI.Converters;
@@ -626,6 +627,22 @@ internal static class Program
             try { File.Delete(legacyDb); } catch { /* test temizliği */ }
             try { Directory.Delete(legacyDir, recursive: true); } catch { /* test temizliği */ }
         }
+
+        // Canlı MPEG-TS algılama (IPTVnator #2749 kuralı: extension=ts / .ts yolu; extension=m3u8 ezer)
+        Check(MpvController.IsLiveMpegTsUrl("http://cdn.example.test/live/ch1.ts"),
+            "TS algılama: .ts yol");
+        Check(MpvController.IsLiveMpegTsUrl("http://cdn.example.test/play/live.php?id=5&extension=ts"),
+            "TS algılama: extension=ts sorgusu (uzantısız yol)");
+        Check(MpvController.IsLiveMpegTsUrl("http://cdn.example.test/live/CH1.TS?token=x"),
+            "TS algılama: büyük harf .TS + token sorgusu");
+        Check(!MpvController.IsLiveMpegTsUrl("http://cdn.example.test/live/ch1.ts?extension=m3u8"),
+            "TS algılama: extension=m3u8, .ts yolunu ezer (HLS sayılır)");
+        Check(!MpvController.IsLiveMpegTsUrl("http://cdn.example.test/live/ch1.m3u8"),
+            "TS algılama: .m3u8 değil");
+        Check(!MpvController.IsLiveMpegTsUrl("http://cdn.example.test/movie.mp4?extension=mp4") &&
+              !MpvController.IsLiveMpegTsUrl("") && !MpvController.IsLiveMpegTsUrl("göreli/yol.ts") &&
+              !MpvController.IsLiveMpegTsUrl(null),
+            "TS algılama: mp4/boş/göreli reddedilir");
 
         // Görsel önbelleği LRU sınırına (500) saygı duyar
         var converter = new ImageUrlConverter();

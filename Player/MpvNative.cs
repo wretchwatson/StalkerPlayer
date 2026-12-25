@@ -111,6 +111,9 @@ internal static partial class MpvNative
     [DllImport(Dll, EntryPoint = "mpv_command_async", CallingConvention = CallingConvention.Cdecl)]
     private static extern int CommandAsyncRaw(IntPtr handle, ulong replyUserData, IntPtr[] args);
 
+    [DllImport(Dll, EntryPoint = "mpv_command", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int CommandRaw(IntPtr handle, IntPtr[] args);
+
     [LibraryImport(Dll, EntryPoint = "mpv_set_option", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial int SetOptionRaw(IntPtr handle, string name, int format, ref MpvNode data);
@@ -132,8 +135,7 @@ internal static partial class MpvNative
             FreeRaw(ptr);
     }
 
-    /// <summary>mpv_command_async için null-sonlandırmalı UTF-8 argüman dizisi kurup komutu gönderir.</summary>
-    public static int CommandAsync(IntPtr handle, params string[] args)
+    private static IntPtr[] BuildArgv(string[] args)
     {
         var pointers = new IntPtr[args.Length + 1];
         try
@@ -141,12 +143,53 @@ internal static partial class MpvNative
             for (var i = 0; i < args.Length; i++)
                 pointers[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
             pointers[^1] = IntPtr.Zero;
+            return pointers;
+        }
+        catch
+        {
+            FreeArgv(pointers, args.Length);
+            throw;
+        }
+    }
+
+    private static void FreeArgv(IntPtr[] pointers, int argCount)
+    {
+        for (var i = 0; i < argCount; i++)
+        {
+            if (pointers[i] != IntPtr.Zero)
+                Marshal.FreeCoTaskMem(pointers[i]);
+        }
+    }
+
+    /// <summary>mpv_command_async için null-sonlandırmalı UTF-8 argüman dizisi kurup komutu gönderir.</summary>
+    public static int CommandAsync(IntPtr handle, params string[] args)
+    {
+        var pointers = BuildArgv(args);
+        try
+        {
             return CommandAsyncRaw(handle, 0, pointers);
         }
         finally
         {
-            for (var i = 0; i < args.Length; i++)
-                Marshal.FreeCoTaskMem(pointers[i]);
+            FreeArgv(pointers, args.Length);
+        }
+    }
+
+    /// <summary>
+    /// Senkron mpv_command. Argüman ayrıştırma hataları anında dönüş koduyla bildirilir;
+    /// per-load seçenekli loadfile düzen denemesi (bkz. MpvController.Load) bunu kullanır.
+    /// UI thread'inden yükleme başlatmak için güvenlidir (yüklemenin kendisi asenkron sürer).
+    /// </summary>
+    public static int Command(IntPtr handle, params string[] args)
+    {
+        var pointers = BuildArgv(args);
+        try
+        {
+            return CommandRaw(handle, pointers);
+        }
+        finally
+        {
+            FreeArgv(pointers, args.Length);
         }
     }
 

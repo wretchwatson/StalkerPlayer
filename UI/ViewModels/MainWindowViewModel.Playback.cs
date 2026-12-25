@@ -17,6 +17,11 @@ namespace StalkerPlayer.UI.ViewModels;
 /// kısımlar .Portals / .Catalog / .Playback / .ParentalLock partial dosyalarındadır.</summary>
 public sealed partial class MainWindowViewModel
 {
+    // Canlı kesinti sonrası taze linkle yeniden bağlanma bağlamı
+    private CatalogItem? _liveItem;
+    private int _liveReconnectAttempts;
+    private bool _liveReconnectInFlight;
+
     partial void OnVolumeChanged(double value)
     {
         if (_syncingVolume)
@@ -203,6 +208,9 @@ public sealed partial class MainWindowViewModel
     public void OnPositionChanged(double seconds)
     {
         TouchActivity(); // oynatım etkileşim sayılır; kilit film yarıdayken devreye girmez
+        // Yeniden bağlanılan canlı yayın 30 sn sorunsuz aktıysa deneme sayacını sıfırla.
+        if (_liveReconnectAttempts > 0 && seconds >= 30)
+            _liveReconnectAttempts = 0;
         _lastPosition = seconds;
         if (!IsSeeking)
             SeekPosition = seconds;
@@ -322,7 +330,9 @@ public sealed partial class MainWindowViewModel
             SaveResumeNow(); // önceki içerikten çıkıyorsak konumunu kaydet
             SetupResumeContext(type, SelectedItem.Id, NowPlaying);
             ApplyResumeIfAny(type, SelectedItem.Id);
-            _player.Load(link.Url);
+            _liveItem = type == StalkerContentType.Live ? SelectedItem : null;
+            _liveReconnectAttempts = 0;
+            _player.Load(link.Url, isLive: type == StalkerContentType.Live);
         }
         catch (Exception ex)
         {
@@ -421,6 +431,7 @@ public sealed partial class MainWindowViewModel
             CurrentPrimaryTitle = _loadedSeriesItem?.Name ?? SelectedEpisode.Name;
             CurrentSecondaryTitle = $"{SelectedSeason.Name} • {SelectedEpisode.Name}";
             var resumeKey = $"{_loadedSeriesItem?.Id}|{SelectedSeason.Id}|{SelectedEpisode.SeriesParam}";
+            _liveItem = null;
             SaveResumeNow();
             SetupResumeContext(StalkerContentType.Vod, resumeKey, NowPlaying);
             ApplyResumeIfAny(StalkerContentType.Vod, resumeKey);
@@ -439,9 +450,62 @@ public sealed partial class MainWindowViewModel
             _player.TogglePause();
     }
 
+    /// <summary>
+    /// Canlı kesintisi (EOF/donma): taze create_link ile yeniden bağlanmayı dener.
+    /// Aynı linkin play_token'ı genelde ikinci bağlantıda reddedildiği için link
+    /// her denemede yenilenir; en fazla 6 deneme, artan beklemeyle. Kullanıcı
+    /// durdurur/başka kanal açarsa yarış koruması döngüyü sessizce bırakır.
+    /// </summary>
+    private async void OnLivePlaybackInterrupted()
+    {
+        var item = _liveItem;
+        var session = _session;
+        if (item is null || session is null || _liveReconnectInFlight)
+            return;
+        if (_liveReconnectAttempts >= 6)
+        {
+            Status = $"'{item.Name}' için yeniden bağlanma denemeleri tükendi.";
+            return;
+        }
+
+        _liveReconnectInFlight = true;
+        var attempt = ++_liveReconnectAttempts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(Math.Min(attempt, 5)));
+            if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session) || !IsCurrentPlaybackLive)
+                return;
+
+            Status = $"Bağlantı koptu — taze linkle yeniden bağlanılıyor ({attempt}/6)…";
+            var link = await session.CreateLinkAsync(StalkerContentType.Live, item.Cmd);
+            if (!ReferenceEquals(_liveItem, item) || !ReferenceEquals(_session, session))
+                return;
+            if (!link.IsDirectlyPlayable)
+            {
+                Status = $"'{item.Name}' için yeniden oynatılabilir link üretilemedi.";
+                return;
+            }
+
+            _player.SetStreamHeaders(
+                StalkerClient.MagUserAgent,
+                session.Client.BuildPlaybackHeaders());
+            _player.Load(link.Url, isLive: true);
+        }
+        catch (Exception ex)
+        {
+            Status = $"Yeniden bağlanma hatası ({ex.GetType().Name}): {ex.Message}";
+        }
+        finally
+        {
+            _liveReconnectInFlight = false;
+        }
+    }
+
     [RelayCommand]
     private void Stop()
     {
+        _liveItem = null;
+        _liveReconnectAttempts = 0;
         if (_player.IsInitialized)
         {
             SaveResumeNow();

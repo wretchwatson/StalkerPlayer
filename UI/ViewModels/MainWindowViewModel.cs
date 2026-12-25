@@ -69,6 +69,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
                 _syncingMute = false;
             }
         };
+        _player.LivePlaybackInterrupted += OnLivePlaybackInterrupted;
         ItemsView = CollectionViewSource.GetDefaultView(Items);
         // Görünüm filtresi yalnız Favorilerde uygulanır; diğer bölümlerde Items zaten
         // portal/yerel aramayla süzülmüş gelir (bkz. .Catalog OnItemFilterChanged).

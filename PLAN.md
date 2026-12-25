@@ -180,6 +180,18 @@ Kullanılacak header'lar aynı zamanda VLC/mpv'ye stream isteğinde de gönderil
   birleşim, get_all_channels, portal/yerel arama, senkron durumu, PIN, kilit dışlama,
   mod kalıcılığı), GUI açılışı ekran görüntüsüyle, `--autoplay` spike regresyonu canlı.
 
+- **Canlı kesintisinde uygulama düzeyi yeniden bağlanma:** bazı portallarda (ör. kmx) aynı
+  linkin `play_token`'ı ikinci bağlantıda reddedildiği için FFmpeg reconnect'i yetmiyor;
+  akış donunca/EOF olunca taze `create_link` ile en fazla 6 kez (artan beklemeyle) yeniden
+  bağlanılıyor. Donma tespiti mpv'nin kendi `pause` bildiriminden ayrı, kullanıcının
+  bilinçli molasını izliyor (mpv veri açlığında kendiliğinden pause bildiriyor).
+- **Canlı MPEG-TS erken kesilmesi (IPTVnator #2749 / PR #2750 düzeltmesinin karşılığı):**
+  bazı sağlayıcılar Content-Length'siz TS yanıtını erken kapatıyor; FFmpeg premature-end
+  görüp EOF dönüyordu, kanal 12–40 sn'de bir düşüyordu. Artık canlı TS yüklemelerinde
+  per-load `stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=1` +
+  `cache-secs=0.5` + `demuxer-max-back-bytes=0` (yalnız `.ts`/`extension=ts`, HLS/VOD hariç;
+  loadfile argüman düzeni senkron komutla denenip reddedilirse eski düzene/property'e düşer).
+
 ## 6. Bilinen Riskler / Karar Noktaları
 
 - **Airspace:** Native child pencere XAML'ın hep üstünde. Çözüm: kontroller video altı panelde;

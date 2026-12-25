@@ -14,6 +14,9 @@ movies (VOD) and series, built with WPF, .NET 10 and libmpv.
 ## Features
 
 - Live TV with categories, channel logos, EPG (now/next), and jump-in playback
+- Live MPEG-TS reconnect: per-load `stream-lavf-o=reconnect=1,reconnect_streamed=1,...`
+  (scoped to live TS only) so providers that close HTTP responses early no longer
+  cut the channel every 12–40 s (IPTVnator #2749 / PR #2750)
 - Movies (VOD) with posters, year/rating and details
 - Series with seasons/episodes (supports both Ministra series variants)
 - Resume playback ("continue where you left off") for movies and episodes
